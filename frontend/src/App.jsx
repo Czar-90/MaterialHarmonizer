@@ -4,6 +4,7 @@ import MaterialsList from './components/MaterialsList';
 import MatchResults from './components/MatchResults';
 import AnalyticsDashboard from './components/AnalyticsDashboard';
 import ValidationDashboard from './components/ValidationDashboard';
+import Dashboard from './components/Dashboard';
 import { Upload, List, GitMerge, BarChart2, CheckSquare, Github } from 'lucide-react';
 
 const STEPS = [
@@ -15,6 +16,7 @@ const STEPS = [
 ];
 
 export default function App() {
+  const [showDashboard, setShowDashboard] = useState(true);
   const [currentStep, setCurrentStep] = useState('upload');
   const [materials, setMaterials]     = useState([]);
   const [matches, setMatches]         = useState([]);
@@ -29,6 +31,10 @@ export default function App() {
     setMatches(foundMatches);
     setCurrentStep('matching');
   };
+
+  if (showDashboard) {
+    return <Dashboard onLaunch={() => setShowDashboard(false)} />;
+  }
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-50 via-blue-50 to-indigo-100 flex flex-col">
