@@ -64,15 +64,18 @@ export default function MatchResults({ matches, materials, onValidationChange })
     }
   };
 
-  const tabs = ['all', 'auto_merge', 'human_review', 'keep_separate'];
-  const filtered = filter === 'all'
-    ? localMatches
-    : localMatches.filter(m => m.action === filter);
+  const filtered = localMatches.filter((m) => {
+    if (filter === 'all') return true;
+    if (filter === 'human_review') {
+      return m.action === 'human_review' || m.action === 'flag_for_review';
+    }
+    return m.action === filter;
+  });
 
   const counts = {
     all: localMatches.length,
     auto_merge: localMatches.filter(m => m.action === 'auto_merge').length,
-    human_review: localMatches.filter(m => m.action === 'human_review').length,
+    human_review: localMatches.filter(m => ['human_review', 'flag_for_review'].includes(m.action)).length,
     keep_separate: localMatches.filter(m => m.action === 'keep_separate').length,
   };
 
@@ -109,40 +112,24 @@ export default function MatchResults({ matches, materials, onValidationChange })
         </div>
       </div>
 
-      {/* Summary cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-        {tabs.map(tab => {
-          const cfg = tab === 'all' ? null : ACTION_CONFIG[tab];
-          return (
-            <button
-              key={tab}
-              onClick={() => setFilter(tab)}
-              className={`card text-left transition-all hover:shadow-lg ${
-                filter === tab ? 'ring-2 ring-blue-500 shadow-lg' : ''
-              }`}
-            >
-              <p className="text-3xl font-black text-gray-900">{counts[tab]}</p>
-              <p className="text-sm font-semibold text-gray-600 mt-1 capitalize">
-                {tab === 'all' ? 'Total Matches' : cfg?.label}
-              </p>
-              {cfg && <p className="text-xs text-gray-400 mt-0.5">{cfg.desc}</p>}
-            </button>
-          );
-        })}
-      </div>
-
       {/* Filter tabs */}
-      <div className="flex gap-2 overflow-x-auto">
-        {tabs.map(tab => (
+      <div className="flex gap-4 mb-6">
+        {[
+          { value: 'all', label: 'All Matches', count: localMatches.length },
+          { value: 'auto_merge', label: '✅ Auto-Merge', count: localMatches.filter(m => m.action === 'auto_merge').length },
+          { value: 'human_review', label: '⚠️ Needs Review', count: localMatches.filter(m => ['human_review', 'flag_for_review'].includes(m.action)).length },
+          { value: 'keep_separate', label: '❌ Keep Separate', count: localMatches.filter(m => m.action === 'keep_separate').length }
+        ].map((tab) => (
           <button
-            key={tab}
-            onClick={() => setFilter(tab)}
-            className={`px-4 py-2 rounded-lg text-sm font-semibold whitespace-nowrap transition-all ${
-              filter === tab ? 'tab-active' : 'tab-inactive'
+            key={tab.value}
+            onClick={() => setFilter(tab.value)}
+            className={`px-4 py-2 rounded-lg font-medium transition-colors ${
+              filter === tab.value
+                ? 'bg-blue-600 text-white'
+                : 'bg-gray-200 text-gray-700 hover:bg-gray-300'
             }`}
           >
-            {tab === 'all' ? 'All' : ACTION_CONFIG[tab]?.label}
-            <span className="ml-2 bg-black/10 text-xs px-1.5 py-0.5 rounded-full">{counts[tab]}</span>
+            {tab.label} ({tab.count})
           </button>
         ))}
       </div>
@@ -150,14 +137,13 @@ export default function MatchResults({ matches, materials, onValidationChange })
       {/* Table */}
       <div className="card p-0 overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead className="bg-gray-50 border-b border-gray-200">
-              <tr>
+          <table className="w-full border-collapse bg-white rounded-lg shadow">
+            <thead>
+              <tr className="bg-gray-100">
                 <th className="px-4 py-3 text-left font-semibold text-gray-700">Material 1</th>
                 <th className="px-4 py-3 text-left font-semibold text-gray-700">Material 2</th>
-                <th className="px-4 py-3 text-left font-semibold text-gray-700">Score</th>
+                <th className="px-4 py-3 text-center font-semibold text-gray-700">Score</th>
                 <th className="px-4 py-3 text-left font-semibold text-gray-700">Layer</th>
-                <th className="px-4 py-3 text-left font-semibold text-gray-700">Action</th>
                 <th className="px-4 py-3 text-left font-semibold text-gray-700">Reason</th>
                 <th className="px-4 py-3 text-left font-semibold text-gray-700">Status</th>
                 <th className="px-4 py-3 text-center font-semibold text-gray-700">Validate</th>
@@ -165,77 +151,62 @@ export default function MatchResults({ matches, materials, onValidationChange })
             </thead>
             <tbody className="divide-y divide-gray-100">
               {filtered.map((match, idx) => {
-                const score = match.match_score ?? match.score ?? 0;
-                const pct = Math.round(score * 100);
-                const actionCfg = ACTION_CONFIG[match.action] || ACTION_CONFIG.keep_separate;
-                const layerCfg = LAYER_CONFIG[match.layer] || LAYER_CONFIG.fuzzy;
                 const isValidated = ['approved', 'rejected', 'flagged'].includes(match.status);
                 const isValidating = loading[match.id];
-
                 return (
-                  <tr key={idx} className={`hover:bg-blue-50/30 transition-colors ${
-                    match.status === 'approved' ? 'bg-green-50/30' :
-                    match.status === 'rejected' ? 'bg-red-50/30' :
-                    match.status === 'flagged'  ? 'bg-yellow-50/30' : ''
-                  }`}>
-                    {/* Material 1 */}
-                    <td className="px-4 py-3 max-w-[200px]">
-                      <p className="font-mono font-bold text-blue-700 text-xs">{match.material1_code}</p>
-                      <p className="text-gray-700 text-xs truncate" title={match.material1_desc}>{match.material1_desc}</p>
-                      {match.material1_cpse && <span className="badge-blue text-[10px] mt-0.5">{match.material1_cpse}</span>}
+                  <tr key={idx} className="border-t hover:bg-gray-50">
+                    <td className="px-4 py-3">
+                      <div className="font-medium text-blue-600">{match.material1_code}</div>
+                      <div className="text-sm text-gray-600">{match.material1_desc}</div>
+                      <div className="text-xs text-gray-500">{match.material1_cpse}</div>
                     </td>
-                    {/* Material 2 */}
-                    <td className="px-4 py-3 max-w-[200px]">
-                      <p className="font-mono font-bold text-indigo-700 text-xs">{match.material2_code}</p>
-                      <p className="text-gray-700 text-xs truncate" title={match.material2_desc}>{match.material2_desc}</p>
-                      {match.material2_cpse && <span className="badge-blue text-[10px] mt-0.5">{match.material2_cpse}</span>}
+                    <td className="px-4 py-3">
+                      <div className="font-medium text-blue-600">{match.material2_code}</div>
+                      <div className="text-sm text-gray-600">{match.material2_desc}</div>
+                      <div className="text-xs text-gray-500">{match.material2_cpse}</div>
                     </td>
-                    {/* Score */}
-                    <td className="px-4 py-3 whitespace-nowrap">
-                      <div className="flex items-center gap-1.5">
-                        {pct >= 90 ? <CheckCircle className="w-4 h-4 text-green-600 flex-shrink-0" />
-                          : pct >= 75 ? <AlertCircle className="w-4 h-4 text-yellow-500 flex-shrink-0" />
-                          : <XCircle className="w-4 h-4 text-gray-400 flex-shrink-0" />}
-                        <span className={`font-black text-base ${
-                          pct >= 90 ? 'text-green-700' :
-                          pct >= 75 ? 'text-yellow-700' : 'text-gray-600'
-                        }`}>{pct}%</span>
+                    <td className="px-4 py-3 text-center">
+                      <div className={`font-bold text-lg ${
+                        match.match_score >= 0.95 ? 'text-green-600' :
+                        match.match_score >= 0.85 ? 'text-yellow-600' :
+                        match.match_score >= 0.70 ? 'text-orange-600' :
+                        'text-red-600'
+                      }`}>
+                        {(match.match_score * 100).toFixed(0)}%
                       </div>
-                      <div className="h-1.5 bg-gray-200 rounded-full mt-1 w-16">
+                      <div className="w-full bg-gray-200 rounded-full h-2">
                         <div
-                          className={`h-full rounded-full ${
-                            pct >= 90 ? 'bg-green-500' :
-                            pct >= 75 ? 'bg-yellow-500' : 'bg-gray-400'
+                          className={`h-2 rounded-full ${
+                            match.match_score >= 0.95 ? 'bg-green-600' :
+                            match.match_score >= 0.85 ? 'bg-yellow-600' :
+                            match.match_score >= 0.70 ? 'bg-orange-600' :
+                            'bg-red-600'
                           }`}
-                          style={{ width: `${pct}%` }}
+                          style={{ width: `${match.match_score * 100}%` }}
                         />
                       </div>
                     </td>
-                    {/* Layer */}
                     <td className="px-4 py-3">
-                      <span className={`text-xs font-semibold px-2 py-0.5 rounded-md ${layerCfg.color}`}>
-                        {layerCfg.label}
+                      <span className="px-2 py-1 rounded text-xs font-medium bg-purple-100 text-purple-800">
+                        {match.layer?.toUpperCase() || 'N/A'}
                       </span>
                     </td>
-                    {/* Action */}
-                    <td className="px-4 py-3">
-                      <span className={actionCfg.badgeClass}>{actionCfg.label}</span>
+                    <td className="px-4 py-3 text-sm text-gray-600">
+                      {match.match_reason || match.reason}
                     </td>
-                    {/* Reason */}
-                    <td className="px-4 py-3 text-xs text-gray-600 max-w-[180px]">
-                      <span title={match.match_reason || match.reason}
-                            className="line-clamp-2">
-                        {match.match_reason || match.reason || '—'}
+                    <td className="px-4 py-3">
+                      <span className={`px-3 py-1 rounded text-sm font-medium ${
+                        match.action === 'auto_merge'
+                          ? 'bg-green-100 text-green-800'
+                          : match.action === 'human_review'
+                          ? 'bg-yellow-100 text-yellow-800'
+                          : match.action === 'flag_for_review'
+                          ? 'bg-orange-100 text-orange-800'
+                          : 'bg-gray-100 text-gray-800'
+                      }`}>
+                        {match.action?.replace(/_/g, ' ').toUpperCase() || 'KEEP SEPARATE'}
                       </span>
                     </td>
-                    {/* Status */}
-                    <td className="px-4 py-3">
-                      {match.status === 'approved' && <span className="badge-green">Approved</span>}
-                      {match.status === 'rejected' && <span className="badge-red">Rejected</span>}
-                      {match.status === 'flagged'  && <span className="badge-yellow">Flagged</span>}
-                      {match.status === 'pending'  && <span className="badge-gray">Pending</span>}
-                    </td>
-                    {/* Validate */}
                     <td className="px-4 py-3">
                       {!isValidated && match.action !== 'keep_separate' ? (
                         <div className="flex gap-1.5 justify-center">
@@ -265,9 +236,9 @@ export default function MatchResults({ matches, materials, onValidationChange })
                           </button>
                         </div>
                       ) : isValidated ? (
-                        <span className="text-xs text-gray-400">Done</span>
+                        <span className="text-xs text-gray-400 block text-center">Done</span>
                       ) : (
-                        <span className="text-xs text-gray-400">—</span>
+                        <span className="text-xs text-gray-400 block text-center">—</span>
                       )}
                     </td>
                   </tr>
