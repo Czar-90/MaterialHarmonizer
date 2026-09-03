@@ -7,15 +7,15 @@ export default {
   theme: {
     extend: {
       colors: {
-        'bone-white': 'var(--color-bone-white)',
-        'obsidian': 'var(--color-obsidian)',
-        'graphite-veil': 'var(--color-graphite-veil)',
-        'ash-border': 'var(--color-ash-border)',
-        'fog-blue': 'var(--color-fog-blue)',
-        'pure-black': 'var(--color-pure-black)',
-        'prism-red': 'var(--color-prism-red)',
-        'prism-cyan': 'var(--color-prism-cyan)',
-        'prism-lime': 'var(--color-prism-lime)',
+        'bone-white': '#fffdf9',
+        'obsidian': '#101010',
+        'graphite-veil': '#495764',
+        'ash-border': '#403f3f',
+        'fog-blue': '#6f879c',
+        'pure-black': '#000000',
+        'prism-red': '#ff2a2a',
+        'prism-cyan': '#2a7fff',
+        'prism-lime': '#2aff2a',
       },
       fontFamily: {
         sans: ['Inter', 'system-ui', 'sans-serif'],

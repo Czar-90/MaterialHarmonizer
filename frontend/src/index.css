@@ -68,52 +68,141 @@
 @layer components {
   /* Re-theming existing buttons to match the dark theme */
   .btn-primary {
-    @apply bg-transparent border border-bone-white hover:bg-bone-white hover:text-obsidian
-           text-bone-white font-normal px-6 py-2.5 rounded-[5px] transition-all duration-500
-           disabled:opacity-50 disabled:cursor-not-allowed uppercase tracking-wide text-[14px];
+    background-color: transparent;
+    border: 1px solid #fffdf9;
+    color: #fffdf9;
+    font-weight: 400;
+    padding: 0.625rem 1.5rem;
+    border-radius: 5px;
+    transition: all 500ms;
+    text-transform: uppercase;
+    letter-spacing: 0.025em;
+    font-size: 14px;
+  }
+
+  .btn-primary:hover {
+    background-color: #fffdf9;
+    color: #101010;
+  }
+
+  .btn-primary:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
   }
 
   .btn-secondary {
-    @apply bg-transparent border border-ash-border hover:border-bone-white text-bone-white
-           font-normal px-6 py-2.5 rounded-[5px] transition-all duration-500
-           disabled:opacity-50 disabled:cursor-not-allowed uppercase tracking-wide text-[14px];
+    background-color: transparent;
+    border: 1px solid #403f3f;
+    color: #fffdf9;
+    font-weight: 400;
+    padding: 0.625rem 1.5rem;
+    border-radius: 5px;
+    transition: all 500ms;
+    text-transform: uppercase;
+    letter-spacing: 0.025em;
+    font-size: 14px;
+  }
+
+  .btn-secondary:hover {
+    border-color: #fffdf9;
+  }
+
+  .btn-secondary:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
   }
 
   .card {
-    @apply bg-transparent rounded-[15px] border border-ash-border p-[20px] transition-all duration-500 hover:border-fog-blue;
+    background-color: transparent;
+    border-radius: 15px;
+    border: 1px solid #403f3f;
+    padding: 20px;
+    transition: all 500ms;
+  }
+
+  .card:hover {
+    border-color: #6f879c;
   }
 
   .badge-green {
-    @apply inline-flex items-center px-3 py-1 rounded-full text-[15px] font-normal
-           bg-transparent border border-prism-lime text-prism-lime;
+    display: inline-flex;
+    align-items: center;
+    padding: 0.25rem 0.75rem;
+    border-radius: 9999px;
+    font-size: 15px;
+    font-weight: 400;
+    background-color: transparent;
+    border: 1px solid #2aff2a;
+    color: #2aff2a;
   }
 
   .badge-yellow {
-    @apply inline-flex items-center px-3 py-1 rounded-full text-[15px] font-normal
-           bg-transparent border border-bone-white text-bone-white;
+    display: inline-flex;
+    align-items: center;
+    padding: 0.25rem 0.75rem;
+    border-radius: 9999px;
+    font-size: 15px;
+    font-weight: 400;
+    background-color: transparent;
+    border: 1px solid #fffdf9;
+    color: #fffdf9;
   }
 
   .badge-gray {
-    @apply inline-flex items-center px-3 py-1 rounded-full text-[15px] font-normal
-           bg-transparent border border-fog-blue text-fog-blue;
+    display: inline-flex;
+    align-items: center;
+    padding: 0.25rem 0.75rem;
+    border-radius: 9999px;
+    font-size: 15px;
+    font-weight: 400;
+    background-color: transparent;
+    border: 1px solid #6f879c;
+    color: #6f879c;
   }
 
   .badge-blue {
-    @apply inline-flex items-center px-3 py-1 rounded-full text-[15px] font-normal
-           bg-transparent border border-prism-cyan text-prism-cyan;
+    display: inline-flex;
+    align-items: center;
+    padding: 0.25rem 0.75rem;
+    border-radius: 9999px;
+    font-size: 15px;
+    font-weight: 400;
+    background-color: transparent;
+    border: 1px solid #2a7fff;
+    color: #2a7fff;
   }
 
   .badge-red {
-    @apply inline-flex items-center px-3 py-1 rounded-full text-[15px] font-normal
-           bg-transparent border border-prism-red text-prism-red;
+    display: inline-flex;
+    align-items: center;
+    padding: 0.25rem 0.75rem;
+    border-radius: 9999px;
+    font-size: 15px;
+    font-weight: 400;
+    background-color: transparent;
+    border: 1px solid #ff2a2a;
+    color: #ff2a2a;
   }
 
   .tab-active {
-    @apply bg-transparent text-bone-white border-b-2 border-bone-white rounded-none shadow-none;
+    background-color: transparent;
+    color: #fffdf9;
+    border-bottom: 2px solid #fffdf9;
+    border-radius: 0;
+    box-shadow: none;
   }
 
   .tab-inactive {
-    @apply bg-transparent text-fog-blue hover:text-bone-white border-b-2 border-transparent hover:border-ash-border rounded-none shadow-none;
+    background-color: transparent;
+    color: #6f879c;
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  .tab-inactive:hover {
+    color: #fffdf9;
+    border-bottom-color: #403f3f;
   }
 }
 
