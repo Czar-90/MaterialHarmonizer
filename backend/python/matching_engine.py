@@ -252,7 +252,7 @@ class MaterialMatcherV2:
             return None, None, None
 
         score = (hits / total) * 0.85
-        if score >= 0.50:
+        if score >= 0.70:
             note = f"{hits}/{total} specs match"
             if mismatches:
                 note += f" (mismatches: {', '.join(mismatches[:2])})"
@@ -305,7 +305,7 @@ class MaterialMatcherV2:
             final_score = base_score - 0.40
             penalty_applied = True
 
-        if final_score < 0.50:
+        if final_score < 0.70:
             return None, None, None
 
         root1 = self._get_root_noun(desc1) or '?'
@@ -329,14 +329,10 @@ class MaterialMatcherV2:
 
     @staticmethod
     def _action(score: float) -> str:
-        if score >= 0.95:
-            return 'auto_merge'
         if score >= 0.85:
-            return 'human_review'
+            return 'auto_merge'
         if score >= 0.70:
             return 'human_review'
-        if score >= 0.50:
-            return 'flag_for_review'
         return 'keep_separate'
 
     # ── Main matching loop ────────────────────────────────────────────────────
@@ -366,10 +362,10 @@ class MaterialMatcherV2:
 
                 for fn in layers:
                     score, reason, layer = fn(m1, m2)
-                    if score is not None and score >= 0.50:
+                    if score is not None and score >= 0.70:
                         break
 
-                if score is not None and score >= 0.50:
+                if score is not None and score >= 0.70:
                     self.matches.append({
                         'material1_id':   m1.get('id', i),
                         'material2_id':   m2.get('id', j),

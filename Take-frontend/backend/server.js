@@ -11,10 +11,23 @@ const { initializeDatabase } = require('./config/database');
 
 const app = express();
 
-// Middleware
+// Middleware — allow any localhost port (Vite may pick 5173 or 5174)
+const CORS_ORIGINS = [
+  process.env.FRONTEND_URL,
+  /^http:\/\/localhost:\d+$/,
+  /^http:\/\/127\.0\.0\.1:\d+$/,
+].filter(Boolean);
+
 app.use(cors({
-  origin: process.env.FRONTEND_URL || 'http://localhost:5173',
-  credentials: true
+  origin: (origin, cb) => {
+    // Allow requests with no origin (curl, Postman, server-to-server)
+    if (!origin) return cb(null, true);
+    const allowed = CORS_ORIGINS.some((o) =>
+      typeof o === 'string' ? o === origin : o.test(origin)
+    );
+    cb(allowed ? null : new Error(`CORS blocked: ${origin}`), allowed);
+  },
+  credentials: true,
 }));
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));

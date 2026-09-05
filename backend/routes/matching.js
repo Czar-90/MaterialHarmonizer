@@ -53,16 +53,17 @@ router.post('/match-materials', async (req, res) => {
         // Find material IDs
         const mat1 = materials.find(m => (m.id || m.original_code) == match.material1_id);
         const mat2 = materials.find(m => (m.id || m.original_code) == match.material2_id);
-
+        const status = match.action === 'auto_merge' ? 'approved' : 'pending';
         const result = await query(
           `INSERT INTO matches (material1_id, material2_id, match_score, match_reason, match_layer, status, proposed_standard_code)
-           VALUES ($1,$2,$3,$4,$5,'pending',$6) RETURNING *`,
+           VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
           [
             mat1?.id || null,
             mat2?.id || null,
             match.match_score,
             match.reason,
             match.layer || 'fuzzy',
+            status,
             match.proposed_code || null
           ]
         );
@@ -79,11 +80,10 @@ router.post('/match-materials', async (req, res) => {
       await query('COMMIT', []);
     } catch (dbError) {
       await query('ROLLBACK', []).catch(() => {});
-      // Memory fallback
       savedMatches = matches.map((m, i) => ({
         ...m,
         id: memoryStore.nextMatchId++,
-        status: 'pending',
+        status: m.action === 'auto_merge' ? 'approved' : 'pending',
         created_at: new Date()
       }));
       memoryStore.matches.push(...savedMatches);
