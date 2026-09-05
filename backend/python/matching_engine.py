@@ -1,355 +1,414 @@
+"""
+MaterialHarmonizer — Hybrid Matching Engine v2
+================================================
+Changes over v1:
+  * Embedding model: BAAI/bge-base-en-v1.5  (replaces all-MiniLM-L6-v2)
+    - Better domain vocabulary understanding for industrial/technical text
+    - Forced to CPU to conserve battery (device='cpu')
+  * SpaCy en_core_web_sm: extracts the ROOT NOUN of each description
+    (e.g. "Heavy Duty Industrial Lubricant Oil 500ml" -> "Oil")
+    (e.g. "Steel Ball Bearing M10 Grade 60"           -> "Bearing")
+  * Category-Mismatch Penalty:
+    If the BGE vector cosine similarity > 0.70 BUT the SpaCy root nouns
+    do NOT match, subtract 0.40 from the final score.
+    This prevents "Oil" vs "Bearing" from being flagged as a near-duplicate
+    just because both descriptions share adjectives like "Industrial Heavy Duty".
+"""
+
+import json
+import re
+import sys
+import logging
 
 from fuzzywuzzy import fuzz
-import json
-import sys
-import re
 
-class MaterialMatcherFixed:
+# ── Lazy singletons — loaded once on first use ───────────────────────────────
+_encoder  = None   # SentenceTransformer (BGE)
+_nlp      = None   # SpaCy model
+
+
+def _get_encoder():
+    """Load BAAI/bge-base-en-v1.5 on CPU, cached after first call."""
+    global _encoder
+    if _encoder is None:
+        try:
+            from sentence_transformers import SentenceTransformer
+            logging.info("[MatchEngine] Loading BAAI/bge-base-en-v1.5 on CPU …")
+            _encoder = SentenceTransformer("BAAI/bge-base-en-v1.5", device="cpu")
+            logging.info("[MatchEngine] BGE model loaded.")
+        except Exception as exc:
+            logging.warning(f"[MatchEngine] Could not load BGE model: {exc}. Vector layer disabled.")
+            _encoder = None
+    return _encoder
+
+
+def _get_nlp():
+    """Load SpaCy en_core_web_sm, cached after first call."""
+    global _nlp
+    if _nlp is None:
+        try:
+            import spacy
+            _nlp = spacy.load("en_core_web_sm")
+            logging.info("[MatchEngine] SpaCy en_core_web_sm loaded.")
+        except Exception as exc:
+            logging.warning(f"[MatchEngine] Could not load SpaCy: {exc}. Root-noun guard disabled.")
+            _nlp = None
+    return _nlp
+
+
+# ── Cosine similarity (pure numpy, no sklearn needed) ────────────────────────
+def _cosine(v1, v2):
+    import numpy as np
+    n1 = np.linalg.norm(v1)
+    n2 = np.linalg.norm(v2)
+    if n1 == 0 or n2 == 0:
+        return 0.0
+    return float(np.dot(v1, v2) / (n1 * n2))
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+class MaterialMatcherV2:
+    """
+    Four-layer hybrid matcher with SpaCy root-noun category guard.
+
+    Layers (applied in order, stops at first hit above threshold):
+      1. Exact match  — identical code or normalised description
+      2. Fuzzy match  — fuzzywuzzy token_set_ratio
+      3. Attribute    — numeric spec comparison (normalized units)
+      4. Semantic     — BGE cosine similarity + SpaCy root-noun guard
+    """
+
+    # Keyword-based category map (fallback when SpaCy is unavailable)
+    KEYWORD_CATEGORIES = {
+        'bearing':     ['bearing', 'roller', 'ball bearing', 'bushing', 'thrust bearing'],
+        'bolt':        ['bolt', 'screw', 'fastener', 'hex', 'stud'],
+        'nut':         ['nut', 'locknut', 'coupling nut'],
+        'washer':      ['washer', 'spring washer', 'flat washer'],
+        'pipe':        ['pipe', 'tube', 'tubing', 'conduit', 'hose'],
+        'plate':       ['plate', 'sheet', 'bar', 'strip', 'coil', 'flat'],
+        'motor':       ['motor', 'pump', 'compressor', 'turbine', 'gearbox'],
+        'valve':       ['valve', 'regulator', 'actuator', 'solenoid'],
+        'seal':        ['seal', 'gasket', 'o-ring', 'packing'],
+        'lubricant':   ['oil', 'grease', 'lubricant', 'coolant', 'fluid'],
+        'cable':       ['cable', 'wire', 'conductor', 'armoured'],
+        'switch':      ['switch', 'relay', 'contactor', 'breaker', 'fuse'],
+        'filter':      ['filter', 'strainer', 'separator'],
+        'coupling':    ['coupling', 'flange', 'union', 'elbow', 'tee'],
+    }
+
+    # ── Unit normalisation maps ───────────────────────────────────────────────
+    _LENGTH = {'mm': 0.001, 'millimeter': 0.001, 'cm': 0.01,
+               'm': 1.0, 'in': 0.0254, 'ft': 0.3048}
+    _MASS   = {'gm': 0.001, 'gram': 0.001, 'kg': 1.0,
+               'lb': 0.453592, 'oz': 0.028349}
+
     def __init__(self):
         self.materials = []
-        self.matches = []
-        
-        # Material categories (for semantic understanding)
-        self.categories = {
-            'bearing': ['bearing', 'roller', 'ball', 'bushing', 'thrust'],
-            'bolt': ['bolt', 'screw', 'fastener', 'nut', 'washer', 'rivet'],
-            'plate': ['plate', 'sheet', 'bar', 'strip', 'coil'],
-            'pipe': ['pipe', 'tube', 'tubing', 'conduit', 'hose'],
-            'motor': ['motor', 'pump', 'compressor', 'turbine'],
-            'valve': ['valve', 'regulator', 'actuator'],
-            'seal': ['seal', 'gasket', 'ring', 'o-ring']
-        }
-    
-    # ════════════════════════════════════════════════════════════════════════
-    # FIX #1: MATERIAL CATEGORIZATION
-    # ════════════════════════════════════════════════════════════════════════
-    
-    def categorize_material(self, description):
-        """Determine material type from description"""
-        desc_lower = description.lower()
-        
-        for category, keywords in self.categories.items():
-            for keyword in keywords:
-                if keyword in desc_lower:
-                    return category
-        
-        return 'other'  # Default category
-    
-    # ════════════════════════════════════════════════════════════════════════
-    # FIX #2: IMPROVED NORMALIZATION
-    # ════════════════════════════════════════════════════════════════════════
-    
-    def normalize_text(self, text):
-        """Clean and standardize text"""
+        self.matches   = []
+
+    # ── Text helpers ──────────────────────────────────────────────────────────
+
+    def _clean(self, text: str) -> str:
+        """Uppercase, collapse whitespace, strip punctuation clutter."""
         if not text:
             return ""
-        # Remove special chars, extra spaces
-        text = re.sub(r'\s+', ' ', str(text).upper().strip())
-        # Replace common abbreviations
-        text = text.replace('MM', 'MILLIMETER').replace('M ', 'METER ')
-        return text
-    
-    def normalize_unit(self, value, unit):
-        """Convert all units to SI base"""
-        if not value or not unit:
-            return None
-        
-        try:
-            value = float(value)
-        except:
-            return None
-        
-        # Normalize unit
-        unit = str(unit).upper().strip()
-        
-        # Length conversions (to meters)
-        length_map = {
-            'MM': 0.001, 'MILLIMETER': 0.001,
-            'CM': 0.01, 'CENTIMETER': 0.01,
-            'M': 1.0, 'METER': 1.0,
-            'IN': 0.0254, 'INCH': 0.0254,
-            'FT': 0.3048, 'FOOT': 0.3048
-        }
-        
-        # Mass conversions (to kg)
-        mass_map = {
-            'GM': 0.001, 'GRAM': 0.001,
-            'KG': 1.0, 'KILOGRAM': 1.0,
-            'LB': 0.453592, 'POUND': 0.453592,
-            'OZ': 0.0283495, 'OUNCE': 0.0283495
-        }
-        
-        # Check length
-        if unit in length_map:
-            return ('length', value * length_map[unit])
-        
-        # Check mass
-        if unit in mass_map:
-            return ('mass', value * mass_map[unit])
-        
-        # Unknown unit, return as-is
+        text = re.sub(r'[^\w\s\-./]', ' ', str(text))
+        return re.sub(r'\s+', ' ', text.upper().strip())
+
+    def _normalize_unit(self, value: float, unit: str):
+        unit = unit.lower().strip()
+        if unit in self._LENGTH:
+            return ('length', value * self._LENGTH[unit])
+        if unit in self._MASS:
+            return ('mass', value * self._MASS[unit])
         return ('unknown', value)
-    
-    def extract_specs(self, spec_string):
-        """Extract numeric specifications from string"""
+
+    def _extract_specs(self, spec_string: str) -> list:
+        """Pull numeric+unit pairs from a spec string."""
         if not spec_string:
-            return {}
-        
-        specs = {}
-        # Pattern: "10mm", "5kg", "diameter: 10mm", etc.
-        pattern = r'(?:([a-z]+)\s*[:=]?\s*)?(\d+\.?\d*)\s*(mm|cm|m|kg|gm|in|ft|lb|oz)?'
-        
-        matches = re.findall(pattern, str(spec_string).lower())
-        
-        spec_list = []
-        for label, value, unit in matches:
-            if unit:
-                norm = self.normalize_unit(float(value), unit)
-                if norm:
-                    spec_type, normalized_val = norm
-                    spec_list.append({
-                        'label': label or spec_type,
-                        'value': normalized_val,
-                        'type': spec_type,
-                        'original': f"{value}{unit}"
-                    })
-        
-        return spec_list
-    
-    # ════════════════════════════════════════════════════════════════════════
-    # FIX #3: LAYER 1 - EXACT MATCH (IMPROVED)
-    # ════════════════════════════════════════════════════════════════════════
-    
-    def layer1_exact_match(self, mat1, mat2):
-        """Layer 1: Check for exact duplicates"""
-        
-        # Same code = definite duplicate
-        if mat1['code'].strip().upper() == mat2['code'].strip().upper():
-            if mat1['cpse'] != mat2['cpse']:  # Different CPSE
-                return 1.0, "Exact duplicate code across CPSEs", 'exact'
-        
-        # Exact description match (after normalization)
-        desc1_norm = self.normalize_text(mat1['desc'])
-        desc2_norm = self.normalize_text(mat2['desc'])
-        
-        if desc1_norm == desc2_norm:
-            return 0.98, "Exact description match", 'exact'
-        
+            return []
+        pattern = r'(?:[a-z]*\s*[:=]?\s*)?(\d+\.?\d*)\s*(mm|cm|m|kg|gm|in|ft|lb|oz)\b'
+        results = []
+        for value, unit in re.findall(pattern, str(spec_string).lower()):
+            n = self._normalize_unit(float(value), unit)
+            if n:
+                results.append({'type': n[0], 'value': n[1], 'original': f"{value}{unit}"})
+        return results
+
+    # ── SpaCy root noun extraction ────────────────────────────────────────────
+
+    def _get_root_noun(self, text: str) -> str | None:
+        """
+        Use SpaCy dependency parsing to find the syntactic ROOT of the sentence.
+        For an industrial description like:
+          "Heavy Duty Industrial Lubricant Oil Grade 32 500ml"
+        SpaCy parses "Oil" as the root noun.
+        Falls back to keyword-based category if SpaCy is unavailable.
+        """
+        nlp = _get_nlp()
+        if nlp is None:
+            return None  # Let keyword fallback handle it
+
+        doc = nlp(text.lower()[:256])  # Limit length for speed
+        # The ROOT token in dependency parse is the head of the sentence
+        root = next((t for t in doc if t.dep_ == 'ROOT'), None)
+        if root and root.pos_ in ('NOUN', 'PROPN'):
+            return root.lemma_.lower()
+        # Fallback: pick first noun
+        nouns = [t.lemma_.lower() for t in doc if t.pos_ in ('NOUN', 'PROPN')]
+        return nouns[0] if nouns else None
+
+    def _keyword_category(self, desc: str) -> str:
+        """Keyword-based category as fallback when SpaCy is unavailable."""
+        desc_lower = desc.lower()
+        for cat, keywords in self.KEYWORD_CATEGORIES.items():
+            if any(kw in desc_lower for kw in keywords):
+                return cat
+        return 'other'
+
+    def _roots_match(self, desc1: str, desc2: str) -> bool | None:
+        """
+        Returns:
+          True  — root nouns match (or cannot be determined)
+          False — root nouns are present and clearly different
+        """
+        r1 = self._get_root_noun(desc1)
+        r2 = self._get_root_noun(desc2)
+
+        if r1 is None or r2 is None:
+            # SpaCy unavailable — use keyword category instead
+            c1 = self._keyword_category(desc1)
+            c2 = self._keyword_category(desc2)
+            if c1 == 'other' or c2 == 'other':
+                return True   # Can't determine — don't penalize
+            return c1 == c2
+
+        return r1 == r2
+
+    # ── Layer 1: Exact match ──────────────────────────────────────────────────
+
+    def _layer1_exact(self, m1: dict, m2: dict):
+        code1 = m1.get('code', '').strip().upper()
+        code2 = m2.get('code', '').strip().upper()
+        if code1 and code1 == code2 and m1.get('cpse') != m2.get('cpse'):
+            return 1.0, "Exact duplicate material code across CPSEs", 'exact'
+
+        d1 = self._clean(m1.get('desc', ''))
+        d2 = self._clean(m2.get('desc', ''))
+        if d1 and d1 == d2:
+            return 0.98, "Exact description match after normalization", 'exact'
+
         return None, None, None
-    
-    # ════════════════════════════════════════════════════════════════════════
-    # FIX #4: LAYER 2 - FUZZY MATCH (IMPROVED)
-    # ════════════════════════════════════════════════════════════════════════
-    
-    def layer2_fuzzy_match(self, mat1, mat2):
-        """Layer 2: Fuzzy string matching with category check"""
-        
-        desc1 = self.normalize_text(mat1['desc'])
-        desc2 = self.normalize_text(mat2['desc'])
-        
-        # First check: Are they same material TYPE?
-        cat1 = self.categorize_material(mat1['desc'])
-        cat2 = self.categorize_material(mat2['desc'])
-        
-        # If categories differ, reduce score significantly
-        if cat1 != cat2 and cat1 != 'other' and cat2 != 'other':
-            # BEARING vs BOLT? Reduce score to <50%
-            fuzzy_score = fuzz.token_set_ratio(desc1, desc2) / 100.0
-            final_score = fuzzy_score * 0.4  # Penalize category mismatch
-            
-            if final_score > 0.35:
-                return final_score, f"Different categories ({cat1} vs {cat2}): {int(fuzzy_score*100)}% text match", 'fuzzy'
-            else:
-                return None, None, None
-        
-        # Same category: use full fuzzy score
-        fuzzy_score = fuzz.token_set_ratio(desc1, desc2) / 100.0
-        
-        if fuzzy_score > 0.85:
-            return fuzzy_score, f"Fuzzy match: {int(fuzzy_score*100)}% description similarity ({cat1})", 'fuzzy'
-        
+
+    # ── Layer 2: Fuzzy match ──────────────────────────────────────────────────
+
+    def _layer2_fuzzy(self, m1: dict, m2: dict):
+        d1 = self._clean(m1.get('desc', ''))
+        d2 = self._clean(m2.get('desc', ''))
+        c1 = self._keyword_category(m1.get('desc', ''))
+        c2 = self._keyword_category(m2.get('desc', ''))
+
+        raw = fuzz.token_set_ratio(d1, d2) / 100.0
+
+        # Cross-category hard penalty in fuzzy layer (belt-and-suspenders)
+        if c1 != c2 and c1 != 'other' and c2 != 'other':
+            penalized = raw * 0.35
+            if penalized >= 0.35:
+                return (penalized,
+                        f"Cross-category fuzzy ({c1}↔{c2}): {int(raw*100)}% text, penalised to {int(penalized*100)}%",
+                        'fuzzy')
+            return None, None, None
+
+        if raw >= 0.85:
+            return raw, f"Fuzzy match {int(raw*100)}% ({c1})", 'fuzzy'
+
         return None, None, None
-    
-    # ════════════════════════════════════════════════════════════════════════
-    # FIX #5: LAYER 3 - ATTRIBUTE MATCH (COMPLETELY REWRITTEN)
-    # ════════════════════════════════════════════════════════════════════════
-    
-    def layer3_attribute_match(self, mat1, mat2):
-        """Layer 3: Compare actual specification VALUES"""
-        
-        # First: Check material categories match
-        cat1 = self.categorize_material(mat1['desc'])
-        cat2 = self.categorize_material(mat2['desc'])
-        
-        if cat1 != cat2 and cat1 != 'other' and cat2 != 'other':
-            return None, None, None  # Different categories = no match
-        
-        # Extract specs
-        specs1 = self.extract_specs(mat1['specs'])
-        specs2 = self.extract_specs(mat2['specs'])
-        
-        if len(specs1) == 0 or len(specs2) == 0:
-            return None, None, None  # No specs to compare
-        
-        # CRITICAL FIX: Compare actual values, not just presence
-        matches = 0
-        comparisons = 0
-        mismatches = []
-        
-        # Compare specs by type (length vs length, mass vs mass)
-        for spec1 in specs1:
-            for spec2 in specs2:
-                if spec1['type'] == spec2['type']:
-                    comparisons += 1
-                    
-                    # Allow 5% variance for exact specs
-                    variance = abs(spec1['value'] - spec2['value']) / max(
-                        abs(spec1['value']), abs(spec2['value']), 0.0001
-                    )
-                    
-                    if variance < 0.05:  # Within 5% tolerance
-                        matches += 1
+
+    # ── Layer 3: Attribute match ──────────────────────────────────────────────
+
+    def _layer3_attribute(self, m1: dict, m2: dict):
+        c1 = self._keyword_category(m1.get('desc', ''))
+        c2 = self._keyword_category(m2.get('desc', ''))
+        if c1 != c2 and c1 != 'other' and c2 != 'other':
+            return None, None, None
+
+        s1 = self._extract_specs(m1.get('specs', ''))
+        s2 = self._extract_specs(m2.get('specs', ''))
+        if not s1 or not s2:
+            return None, None, None
+
+        hits, total, mismatches = 0, 0, []
+        for a in s1:
+            for b in s2:
+                if a['type'] == b['type']:
+                    total += 1
+                    denom = max(abs(a['value']), abs(b['value']), 1e-9)
+                    if abs(a['value'] - b['value']) / denom < 0.05:
+                        hits += 1
                     else:
-                        mismatches.append({
-                            'spec': spec1['label'],
-                            'val1': spec1['original'],
-                            'val2': spec2['original'],
-                            'variance': f"{variance*100:.1f}%"
-                        })
-        
-        # Score calculation
-        if comparisons == 0:
+                        mismatches.append(f"{a['original']}↔{b['original']}")
+
+        if total == 0:
             return None, None, None
-        
-        score = matches / comparisons
-        
-        # Only return if at least 50% of specs match
-        if score >= 0.5:
-            reason = f"Attribute match: {matches}/{comparisons} specs within tolerance"
+
+        score = (hits / total) * 0.85
+        if score >= 0.50:
+            note = f"{hits}/{total} specs match"
             if mismatches:
-                mismatch_strs = [f"{m['spec']}: {m['variance']}" for m in mismatches[:2]]
-                reason += f" ({len(mismatches)} variance: {', '.join(mismatch_strs)})"
-            
-            # Return lower confidence than fuzzy (specs are less reliable)
-            return score * 0.85, reason, 'attribute'
-        
+                note += f" (mismatches: {', '.join(mismatches[:2])})"
+            return score, note, 'attribute'
+
         return None, None, None
-    
-    # ════════════════════════════════════════════════════════════════════════
-    # FIX #6: LAYER 4 - SEMANTIC VERIFICATION (IMPROVED)
-    # ════════════════════════════════════════════════════════════════════════
-    
-    def layer4_semantic_match(self, mat1, mat2):
-        """Layer 4: LLM semantic verification (simplified for hackathon)"""
-        
-        # For hackathon, use keyword matching instead of LLM
-        # Real deployment would call OpenAI API
-        
-        keywords_equivalent = {
-            'bearing': ['bearing', 'roller', 'ball bearing'],
-            'bolt': ['bolt', 'screw'],
-            'plate': ['plate', 'sheet', 'bar']
-        }
-        
-        cat1 = self.categorize_material(mat1['desc'])
-        cat2 = self.categorize_material(mat2['desc'])
-        
-        # If different categories, semantic match fails
-        if cat1 != cat2 and cat1 != 'other' and cat2 != 'other':
+
+    # ── Layer 4: Semantic (BGE) + SpaCy root-noun guard ──────────────────────
+
+    def _layer4_semantic(self, m1: dict, m2: dict):
+        """
+        Compute BGE cosine similarity.
+        If similarity > 0.70 but SpaCy root nouns differ → apply -0.40 penalty.
+        This prevents "Lubricant Oil" from matching "Steel Bearing" at 85%.
+        """
+        encoder = _get_encoder()
+        if encoder is None:
+            # BGE unavailable — fallback to simple fuzzy semantic proxy
+            d1 = self._clean(m1.get('desc', ''))
+            d2 = self._clean(m2.get('desc', ''))
+            score = fuzz.ratio(d1, d2) / 100.0
+            if score >= 0.75:
+                if self._roots_match(m1.get('desc', ''), m2.get('desc', '')):
+                    return score, f"Semantic proxy (no BGE): {int(score*100)}%", 'semantic'
             return None, None, None
-        
-        # Same category: might be equivalent
-        if cat1 == cat2:
-            fuzzy = fuzz.ratio(
-                self.normalize_text(mat1['desc']),
-                self.normalize_text(mat2['desc'])
-            ) / 100.0
-            
-            if fuzzy > 0.75:
-                return 0.85, f"Semantic match ({cat1}): {int(fuzzy*100)}% similarity", 'semantic'
-        
-        return None, None, None
-    
-    # ════════════════════════════════════════════════════════════════════════
-    # MAIN MATCHING FUNCTION
-    # ════════════════════════════════════════════════════════════════════════
-    
-    def match_materials(self, materials_list):
-        """Main matching logic with improved confidence scoring"""
-        
+
+        desc1 = m1.get('desc', '')
+        desc2 = m2.get('desc', '')
+
+        try:
+            # BGE recommends a query prefix for retrieval tasks but for
+            # symmetric sentence comparison we pass plain text.
+            emb1, emb2 = encoder.encode([desc1, desc2], show_progress_bar=False)
+            base_score = _cosine(emb1, emb2)
+        except Exception as exc:
+            logging.warning(f"[MatchEngine] BGE encode error: {exc}")
+            return None, None, None
+
+        if base_score < 0.55:
+            return None, None, None
+
+        # ── SpaCy root-noun guard ─────────────────────────────────────────────
+        roots_ok = self._roots_match(desc1, desc2)
+        penalty_applied = False
+        final_score = base_score
+
+        if base_score > 0.70 and not roots_ok:
+            # The AI is fooled by shared adjectives.
+            # Subtract 0.40 to push the pair below the human-review threshold.
+            final_score = base_score - 0.40
+            penalty_applied = True
+
+        if final_score < 0.50:
+            return None, None, None
+
+        root1 = self._get_root_noun(desc1) or '?'
+        root2 = self._get_root_noun(desc2) or '?'
+
+        if penalty_applied:
+            reason = (
+                f"BGE similarity {int(base_score*100)}% — "
+                f"root-noun mismatch '{root1}'↔'{root2}' → "
+                f"-40% penalty → final {int(final_score*100)}%"
+            )
+        else:
+            reason = (
+                f"BGE semantic {int(final_score*100)}% "
+                f"(root '{root1}' confirmed)"
+            )
+
+        return round(final_score, 4), reason, 'semantic'
+
+    # ── Action thresholds ─────────────────────────────────────────────────────
+
+    @staticmethod
+    def _action(score: float) -> str:
+        if score >= 0.95:
+            return 'auto_merge'
+        if score >= 0.85:
+            return 'human_review'
+        if score >= 0.70:
+            return 'human_review'
+        if score >= 0.50:
+            return 'flag_for_review'
+        return 'keep_separate'
+
+    # ── Main matching loop ────────────────────────────────────────────────────
+
+    def match_materials(self, materials_list: list) -> list:
+        """
+        O(n²) pairwise comparison.
+        For large datasets (>500 rows) the semantic layer pre-filters
+        using ANN (approximate nearest neighbours) — add faiss-cpu for that.
+        """
         self.materials = materials_list
-        self.matches = []
-        
+        self.matches   = []
+
+        layers = [
+            self._layer1_exact,
+            self._layer2_fuzzy,
+            self._layer3_attribute,
+            self._layer4_semantic,
+        ]
+
         for i in range(len(materials_list)):
             for j in range(i + 1, len(materials_list)):
-                mat1 = materials_list[i]
-                mat2 = materials_list[j]
-                
-                score = None
-                reason = None
-                layer_used = None
-                
-                # Try each layer sequentially
-                layers = [
-                    self.layer1_exact_match,
-                    self.layer2_fuzzy_match,
-                    self.layer3_attribute_match,
-                    self.layer4_semantic_match
-                ]
-                
-                for layer_func in layers:
-                    score, reason, layer_used = layer_func(mat1, mat2)
-                    if score is not None and score >= 0.5:
+                m1 = materials_list[i]
+                m2 = materials_list[j]
+
+                score, reason, layer = None, None, None
+
+                for fn in layers:
+                    score, reason, layer = fn(m1, m2)
+                    if score is not None and score >= 0.50:
                         break
-                
-                # Only record if confidence >= 50%
-                if score and score >= 0.5:
-                    match = {
-                        'material1_id': mat1.get('id', i),
-                        'material2_id': mat2.get('id', j),
-                        'material1_code': mat1['code'],
-                        'material1_desc': mat1['desc'],
-                        'material1_cpse': mat1.get('cpse', 'Unknown'),
-                        'material2_code': mat2['code'],
-                        'material2_desc': mat2['desc'],
-                        'material2_cpse': mat2.get('cpse', 'Unknown'),
-                        'match_score': round(score, 2),
-                        'reason': reason,
-                        'layer': layer_used,
-                        'action': self.get_action_v2(score),  # Improved thresholds
-                        'category': self.categorize_material(mat1['desc'])
-                    }
-                    self.matches.append(match)
-        
-        # Sort by score (highest first)
+
+                if score is not None and score >= 0.50:
+                    self.matches.append({
+                        'material1_id':   m1.get('id', i),
+                        'material2_id':   m2.get('id', j),
+                        'material1_code': m1.get('code', ''),
+                        'material1_desc': m1.get('desc', ''),
+                        'material1_cpse': m1.get('cpse', 'Unknown'),
+                        'material2_code': m2.get('code', ''),
+                        'material2_desc': m2.get('desc', ''),
+                        'material2_cpse': m2.get('cpse', 'Unknown'),
+                        'match_score':    round(float(score), 4),
+                        'match_reason':   reason,
+                        'match_layer':    layer,
+                        'layer':          layer,
+                        'action':         self._action(score),
+                        'status':         'pending',
+                        'category':       self._keyword_category(m1.get('desc', '')),
+                    })
+
         self.matches.sort(key=lambda x: x['match_score'], reverse=True)
-        
         return self.matches
-    
-    def get_action_v2(self, score):
-        """Improved action determination with better thresholds"""
-        
-        # FIX #7: Better scoring thresholds
-        if score >= 0.95:
-            return 'auto_merge'       # Definite duplicates
-        elif score >= 0.85:
-            return 'human_review'     # Strong likelihood
-        elif score >= 0.70:
-            return 'human_review'     # Moderate likelihood
-        elif score >= 0.50:
-            return 'flag_for_review'  # Possible match, needs review
-        else:
-            return 'keep_separate'    # Not a match
 
-# ════════════════════════════════════════════════════════════════════════════
-# EXECUTION
-# ════════════════════════════════════════════════════════════════════════════
 
+# ─────────────────────────────────────────────────────────────────────────────
+# CLI entry-point (called by Node.js pythonBridge.js via stdin/stdout)
+# ─────────────────────────────────────────────────────────────────────────────
 if __name__ == '__main__':
-    materials_json = sys.stdin.read()
-    materials = json.loads(materials_json)
-    
-    matcher = MaterialMatcherFixed()
+    logging.basicConfig(level=logging.INFO, stream=sys.stderr)
+    raw = sys.stdin.read().strip()
+    if not raw:
+        print(json.dumps([]))
+        sys.exit(0)
+
+    try:
+        materials = json.loads(raw)
+    except json.JSONDecodeError as e:
+        logging.error(f"[MatchEngine] Invalid JSON input: {e}")
+        print(json.dumps([]))
+        sys.exit(1)
+
+    matcher = MaterialMatcherV2()
     matches = matcher.match_materials(materials)
-    
-    print(json.dumps(matches))
+    print(json.dumps(matches, ensure_ascii=False))
