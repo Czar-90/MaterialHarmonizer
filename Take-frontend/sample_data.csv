@@ -1,0 +1,51 @@
+Material_Code,Description,CPSE,Specifications,UOM,Qty,Supplier
+M-15247-SS,Roller Bearing 10mm Steel,Oil & Gas,"Diameter: 10mm, Width: 5mm, Grade: SS304",Piece,500,Bharat Steel Corp
+PT-9834-B,Ball Bearing 10mm Bearing Steel,Power,"Size: 10 millimeters, Thickness: 5mm",Unit,450,Power Components Ltd
+HE-4521-R,10 mm Steel Bearing Roller Type,Heavy Eng,"10mm diameter, 5mm wide, stainless",Piece,480,HEC Suppliers
+ST-2847-X,Steel Plate 50mm Grade A36,Steel,"Thickness: 50mm, Grade: A36, IS 2062",Kg,1000,SAIL Warehouse
+ST-2850-Y,Steel Plate 50 Millimeter,Steel,"50mm thick, Grade A36, IS2062",Kg,950,RINL Suppliers
+M-15248-SS,Roller Bearing 12mm Stainless,Oil & Gas,"Diameter: 12mm, Width: 6mm",Piece,300,Bharat Steel Corp
+OG-77341-A,Centrifugal Pump 150kW,Oil & Gas,"Power: 150kW, Head: 80m, Flow: 500 LPM",Unit,12,Kirloskar Pumps
+PW-88221-C,Centrifugal Pump 150 Kilowatt,Power,"150kW rated, head 80 meter, 500 LPM flow",Nos,10,KSB Pumps India
+ST-6612-F,HT Motor 75kW 415V,Steel,"Rating: 75kW, Voltage: 415V, IP55",Unit,25,Crompton Greaves
+HE-9901-K,High Tension Motor 75 kW 415 Volt,Heavy Eng,"75kW 415V IP55 induction motor",Piece,22,ABB India
+MN-3301-T,Welding Electrode 3.15mm E6013,Mining,"Type: E6013, Dia: 3.15mm, AWS A5.1",Kg,5000,ESAB India
+ST-4402-W,Arc Welding Rod 3mm E6013,Steel,"E6013 electrode 3mm diameter",Kg,4800,Lincoln Electric
+OG-11122-D,Gate Valve DN80 PN16,Oil & Gas,"DN80, PN16, Cast Iron, ANSI B16.10",Nos,75,L&T Valves
+PW-55567-E,Sluice Valve 80mm 16 Bar,Power,"80mm bore, 16 bar pressure, CI body",Unit,70,Kirloskar Brothers
+HE-2233-M,Flange Gate Valve 3 inch 150 lb,Heavy Eng,"3 inch, ANSI 150 lb, CS body",Nos,68,Forbes Marshall
+MN-7754-R,Diesel Engine 50 kVA Genset,Mining,"50kVA, 415V, 1500 RPM, Cummins engine",Unit,8,Greaves Cotton
+OG-88831-L,DG Set 50 KVA 415V 50Hz,Oil & Gas,"50KVA diesel generator 415V 50Hz",Nos,7,Kirloskar Electric
+ST-9923-Q,Hydraulic Hose 1/2 inch 70 Bar,Steel,"ID: 1/2 inch, WP: 70 bar, SAE 100R2",Mtr,1200,Parker Hannifin
+HE-6647-V,High Pressure Hose 12mm 70 Bar,Heavy Eng,"12.7mm ID, 70 bar WP, R2 type",Mtr,1100,Eaton Hydraulics
+PW-34120-Z,Hydraulic Pipe 0.5 inch 70 Bar,Power,"0.5 inch diameter, 70 bar pressure",Metre,1050,Manuli Hydraulics
+OG-22110-B,Carbon Steel Pipe 2 inch SCH 40,Oil & Gas,"2 inch OD, Schedule 40, ASTM A106",Mtr,800,Jindal Pipes
+ST-11002-N,MS Pipe 2 Inch Schedule 40,Steel,"Nominal 2 inch, SCH40, CS, IS 1239",Metre,780,TATA Tubes
+HE-5580-P,Mild Steel Pipe 50mm NB SCH40,Heavy Eng,"50mm NB SCH40 ERW pipe",Mtr,750,APL Apollo
+MN-4411-S,Transformer 250 kVA 11kV/415V,Mining,"250kVA, 11000/415V, ONAN cooling",Unit,5,BHEL
+PW-76543-G,Distribution Transformer 250KVA,Power,"250 KVA, 11kV to 415V, oil cooled",Nos,4,ABB Transformers
+OG-33290-H,Electrical Panel MCC 415V 800A,Oil & Gas,"415V, 800A, MCC cubicle, IP42",Nos,3,Siemens
+ST-88010-J,Motor Control Centre 415V 800 Amp,Steel,"415V, 800A, IP42 switchgear",Unit,3,L&T Switchgear
+HE-7712-C,V-Belt B-55 Type,Heavy Eng,"V-belt type B, 55 inch OC, rubber",Piece,200,Gates Rubber
+PW-29930-F,Wedge Belt B55,Power,"B55 V-belt, belt drive",Nos,195,Fenner India
+MN-6603-Y,Anti-Friction Bearing 6205 2RS,Mining,"6205-2RS, deep groove, sealed, SKF",Piece,1000,SKF India
+OG-44450-T,Deep Groove Ball Bearing 6205,Oil & Gas,"6205 2RS C3 deep groove ball bearing",Unit,950,FAG Bearings
+ST-5560-U,Bearing 6205 Double Sealed,Steel,"Type 6205-2RS, radial ball bearing",Piece,980,NTN India
+HE-8821-X,AC Contactor 32A 415V LC1-D,Heavy Eng,"Contactor 32A 415VAC, 3P, LC1D32",Nos,150,Schneider Elect.
+PW-10230-A,Electrical Contactor 32 Ampere,Power,"32A 3-pole AC contactor, 415V coil",Unit,140,L&T Electrical
+MN-9901-B,Control Contactor 32A AC3 duty,Mining,"32A AC3, 3pole, 415V 50Hz",Piece,145,Siemens India
+OG-17741-R,Thermal Overload Relay 18-25A,Oil & Gas,"TOR 18-25A adjustable, class 10",Nos,120,ABB India
+ST-28810-V,Overload Relay 18 to 25 Amp,Steel,"18-25A adjustable OLR, bimetal",Unit,115,Siemens
+HE-3390-L,SS Fastener M12x50 Grade 8.8,Heavy Eng,"M12x50mm HHB, SS 316, Grade 8.8",Kg,500,Unbrako
+PW-45621-F,Stainless Steel Bolt M12 50mm,Power,"M12x50 hex bolt, SS316, 8.8 grade",Kg,480,SPS Fasteners
+MN-7723-D,Hex Head Bolt M12x50 SS 8.8,Mining,"Hex bolt M12x50, stainless 316",Kg,490,Sundram Fasteners
+OG-55502-Z,Pressure Gauge 0-10 Bar 100mm,Oil & Gas,"Bourdon gauge 0-10 bar, dial 100mm, SS",Nos,200,Wika India
+ST-60012-C,Pressure Meter 10 Bar 4 Inch,Steel,"0-10 bar gauge, 4 inch dial, Bourdon",Piece,190,Wika India
+PW-38811-K,Bourdon Tube Pressure Gauge 10 Bar,Power,"10 bar range, 100mm dial, SS wetted",Unit,185,Ashcroft India
+HE-91100-E,Flow Meter Electromagnetic DN50,Heavy Eng,"Electromagnetic, DN50, 4-20mA, IP67",Nos,15,Endress+Hauser
+MN-24410-P,Mag Flow Meter 50mm DN50,Mining,"Magnetic flowmeter DN50, 4-20mA output",Unit,14,Yokogawa
+OG-72340-S,Cable NYY 3x16 sq mm,Oil & Gas,"Power cable 3x16 sq mm, PVC armoured",Mtr,2000,Polycab
+ST-83300-H,Armoured Cable 3 Core 16 sqmm,Steel,"3x16 sq mm XLPE armoured power cable",Mtr,1950,Havells
+PW-66110-G,Power Cable 3x16mm2 Armoured,Power,"3 core 16mm2, SWA armoured cable",Metre,1920,KEI Industries
+MN-51001-J,Lubricating Oil SAE 40 Engine,Mining,"SAE 40 mineral engine oil, 20L drum",Litre,5000,IndianOil Servo
+HE-42200-Q,Engine Lube Oil SAE40 Mineral,Heavy Eng,"SAE 40 lubricant, mineral based, 20L",Litre,4800,Castrol India

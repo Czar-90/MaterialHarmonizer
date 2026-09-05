@@ -1,0 +1,468 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ═══════════════════════════════════════════════════════════
+   DESIGN TOKENS — MaterialHarmonizer × Obsidian Theme
+   ═══════════════════════════════════════════════════════════ */
+:root {
+  /* ── Palette ── */
+  --color-obsidian:       #08080a;
+  --color-onyx:           #040406;
+  --color-carbon:         #121317;
+  --color-graphite:       #1c1d22;
+  --color-slate:          #2e3038;
+  --color-smoke:          #464853;
+  --color-ash:            #5e616e;
+  --color-steel:          #777a88;
+  --color-fog:            #9194a1;
+  --color-mist:           #acafb9;
+  --color-silver:         #c7c9d1;
+  --color-bone:           #e2e3e9;
+  --color-paper-white:    #ffffff;
+  --color-copper:         #cc9166;
+  --color-copper-dim:     #9e6e4a;
+
+  /* Prism accents — artifact only */
+  --color-prism-red:      #ff2a2a;
+  --color-prism-cyan:     #2a7fff;
+  --color-prism-lime:     #2aff2a;
+
+  /* ── Surfaces ── */
+  --surface-void:         #08080a;
+  --surface-card:         #040406;
+  --surface-panel:        #121317;
+  --surface-floating:     #1c1d22;
+
+  /* ── Typography ── */
+  --font-primary: 'Inter', ui-sans-serif, system-ui, -apple-system, sans-serif;
+
+  /* ── Scale ── */
+  --text-xs:    12px;
+  --text-sm:    13px;
+  --text-base:  15px;
+  --text-md:    16px;
+  --text-lg:    18px;
+  --text-xl:    20px;
+  --text-2xl:   24px;
+  --text-3xl:   32px;
+  --text-4xl:   44px;
+  --text-5xl:   56px;
+  --text-hero:  88px;
+
+  /* ── Spacing ── */
+  --space-4:    4px;
+  --space-8:    8px;
+  --space-12:   12px;
+  --space-16:   16px;
+  --space-20:   20px;
+  --space-24:   24px;
+  --space-32:   32px;
+  --space-40:   40px;
+  --space-48:   48px;
+  --space-64:   64px;
+  --space-80:   80px;
+  --space-96:   96px;
+
+  /* ── Radius ── */
+  --radius-sm:   2px;
+  --radius-md:   6px;
+  --radius-lg:   10px;
+  --radius-xl:   16px;
+  --radius-full: 9999px;
+
+  /* ── Shadow ── */
+  --shadow-subtle: rgba(255,255,255,0.07) 0px 0px 0px 1px;
+  --shadow-glow-copper: 0 0 40px rgba(204,145,102,0.15);
+  --shadow-glow-prism: 0 0 60px rgba(42,127,255,0.10);
+
+  /* ── Motion ── */
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in-expo:  cubic-bezier(0.7, 0, 0.84, 0);
+  --ease-signature: cubic-bezier(0.52, 0.01, 0, 1);
+  --duration-fast: 0.18s;
+  --duration-base: 0.35s;
+  --duration-slow: 0.6s;
+}
+
+/* ═══════════════════════════════════════════════════════════
+   BASE RESET
+   ═══════════════════════════════════════════════════════════ */
+@layer base {
+  *, *::before, *::after {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+  }
+
+  html {
+    scroll-behavior: smooth;
+    font-size: 16px;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    font-family: var(--font-primary);
+    background-color: var(--color-obsidian);
+    color: var(--color-bone);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    line-height: 1.5;
+    min-height: 100vh;
+  }
+
+  ::selection {
+    background: rgba(204,145,102,0.25);
+    color: var(--color-paper-white);
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════
+   COMPONENTS
+   ═══════════════════════════════════════════════════════════ */
+@layer components {
+
+  /* ── Cards ── */
+  .card-obsidian {
+    background: var(--surface-card);
+    border: 1px solid var(--color-graphite);
+    border-radius: var(--radius-lg);
+    padding: var(--space-24);
+  }
+
+  .card-panel {
+    background: var(--surface-panel);
+    border: 1px solid var(--color-graphite);
+    border-radius: var(--radius-lg);
+    padding: var(--space-24);
+  }
+
+  .card-floating {
+    background: var(--surface-floating);
+    border: 1px solid var(--color-slate);
+    border-radius: var(--radius-lg);
+    padding: var(--space-20);
+  }
+
+  /* Legacy alias used by existing components */
+  .card {
+    background: var(--surface-panel);
+    border: 1px solid var(--color-graphite);
+    border-radius: var(--radius-lg);
+    padding: var(--space-24);
+  }
+
+  /* ── Buttons ── */
+  .btn-primary {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    background: var(--color-paper-white);
+    color: var(--color-obsidian);
+    font-family: var(--font-primary);
+    font-size: 14px;
+    font-weight: 500;
+    letter-spacing: 0.01em;
+    padding: 10px 20px;
+    border-radius: var(--radius-full);
+    border: none;
+    cursor: pointer;
+    transition: background var(--duration-fast) var(--ease-out-expo),
+                opacity var(--duration-fast) var(--ease-out-expo),
+                transform var(--duration-fast) var(--ease-out-expo);
+  }
+  .btn-primary:hover { background: var(--color-bone); transform: translateY(-1px); }
+  .btn-primary:active { transform: translateY(0); }
+  .btn-primary:disabled { opacity: 0.4; cursor: not-allowed; transform: none; }
+
+  .btn-secondary {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    background: transparent;
+    color: var(--color-mist);
+    font-family: var(--font-primary);
+    font-size: 14px;
+    font-weight: 500;
+    padding: 9px 18px;
+    border-radius: var(--radius-full);
+    border: 1px solid var(--color-slate);
+    cursor: pointer;
+    transition: border-color var(--duration-fast) var(--ease-out-expo),
+                color var(--duration-fast) var(--ease-out-expo),
+                background var(--duration-fast) var(--ease-out-expo);
+  }
+  .btn-secondary:hover {
+    border-color: var(--color-smoke);
+    color: var(--color-bone);
+    background: var(--surface-floating);
+  }
+  .btn-secondary:disabled { opacity: 0.4; cursor: not-allowed; }
+
+  .btn-copper {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    background: transparent;
+    color: var(--color-copper);
+    font-family: var(--font-primary);
+    font-size: 13px;
+    font-weight: 500;
+    padding: 8px 16px;
+    border-radius: var(--radius-full);
+    border: 1px solid var(--color-copper-dim);
+    cursor: pointer;
+    transition: all var(--duration-fast) var(--ease-out-expo);
+  }
+  .btn-copper:hover {
+    background: rgba(204,145,102,0.10);
+    border-color: var(--color-copper);
+  }
+  .btn-copper:disabled { opacity: 0.4; cursor: not-allowed; }
+
+  /* ── Badges ── */
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 10px;
+    border-radius: var(--radius-full);
+    font-size: 12px;
+    font-weight: 500;
+    letter-spacing: 0.02em;
+  }
+
+  .badge-green  { background: rgba(34,197,94,0.12);  color: #4ade80; border: 1px solid rgba(34,197,94,0.2); }
+  .badge-yellow { background: rgba(234,179,8,0.12);  color: #facc15; border: 1px solid rgba(234,179,8,0.2); }
+  .badge-gray   { background: rgba(148,163,184,0.10); color: var(--color-fog); border: 1px solid rgba(148,163,184,0.15); }
+  .badge-blue   { background: rgba(42,127,255,0.12); color: #60a5fa; border: 1px solid rgba(42,127,255,0.2); }
+  .badge-red    { background: rgba(255,42,42,0.12);  color: #f87171; border: 1px solid rgba(255,42,42,0.2); }
+  .badge-copper { background: rgba(204,145,102,0.12); color: var(--color-copper); border: 1px solid rgba(204,145,102,0.2); }
+
+  /* ── Inputs ── */
+  .input-obsidian {
+    background: var(--surface-floating);
+    border: 1px solid var(--color-slate);
+    border-radius: var(--radius-full);
+    color: var(--color-bone);
+    font-family: var(--font-primary);
+    font-size: 14px;
+    padding: 9px 16px;
+    outline: none;
+    width: 100%;
+    transition: border-color var(--duration-fast) var(--ease-out-expo);
+  }
+  .input-obsidian::placeholder { color: var(--color-ash); }
+  .input-obsidian:focus { border-color: var(--color-smoke); }
+
+  /* ── Divider ── */
+  .hairline {
+    border: none;
+    border-top: 1px solid var(--color-graphite);
+    margin: 0;
+  }
+
+  /* ── Nav link ── */
+  .nav-ghost {
+    background: transparent;
+    color: var(--color-fog);
+    font-size: 13px;
+    font-weight: 500;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    padding: 6px 12px;
+    border: none;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+    transition: color var(--duration-base) var(--ease-signature);
+  }
+  .nav-ghost:hover { color: var(--color-paper-white); }
+  .nav-ghost.active {
+    color: var(--color-paper-white);
+    background: var(--surface-floating);
+  }
+
+  /* ── Stat card ── */
+  .stat-card {
+    background: var(--surface-panel);
+    border: 1px solid var(--color-graphite);
+    border-radius: var(--radius-lg);
+    padding: var(--space-20);
+    transition: border-color var(--duration-base) var(--ease-signature),
+                transform var(--duration-base) var(--ease-signature);
+  }
+  .stat-card:hover {
+    border-color: var(--color-slate);
+    transform: translateY(-2px);
+  }
+
+  /* ── Table ── */
+  .table-obsidian {
+    width: 100%;
+    border-collapse: collapse;
+  }
+  .table-obsidian thead tr {
+    border-bottom: 1px solid var(--color-graphite);
+  }
+  .table-obsidian thead th {
+    padding: 12px 16px;
+    text-align: left;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--color-ash);
+  }
+  .table-obsidian tbody tr {
+    border-bottom: 1px solid var(--color-graphite);
+    transition: background var(--duration-fast) ease;
+  }
+  .table-obsidian tbody tr:hover { background: var(--surface-floating); }
+  .table-obsidian tbody td {
+    padding: 14px 16px;
+    font-size: 14px;
+    color: var(--color-mist);
+  }
+  .table-obsidian tbody tr:last-child { border-bottom: none; }
+
+  /* ── Filter tab ── */
+  .filter-tab {
+    padding: 6px 14px;
+    border-radius: var(--radius-full);
+    font-size: 13px;
+    font-weight: 500;
+    border: 1px solid var(--color-graphite);
+    color: var(--color-fog);
+    background: transparent;
+    cursor: pointer;
+    transition: all var(--duration-fast) var(--ease-out-expo);
+    white-space: nowrap;
+  }
+  .filter-tab:hover { border-color: var(--color-slate); color: var(--color-mist); }
+  .filter-tab.active {
+    background: var(--color-paper-white);
+    color: var(--color-obsidian);
+    border-color: var(--color-paper-white);
+    font-weight: 600;
+  }
+
+  /* ── Scrollbar ── */
+  ::-webkit-scrollbar { width: 5px; height: 5px; }
+  ::-webkit-scrollbar-track { background: var(--color-graphite); }
+  ::-webkit-scrollbar-thumb { background: var(--color-slate); border-radius: 3px; }
+  ::-webkit-scrollbar-thumb:hover { background: var(--color-smoke); }
+}
+
+/* ═══════════════════════════════════════════════════════════
+   ANIMATIONS & KEYFRAMES
+   ═══════════════════════════════════════════════════════════ */
+
+/* Fade in */
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+.animate-fade-in { animation: fadeIn var(--duration-base) var(--ease-out-expo) both; }
+
+/* Slide up */
+@keyframes slideUp {
+  from { opacity: 0; transform: translateY(24px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+.animate-slide-up { animation: slideUp var(--duration-base) var(--ease-out-expo) both; }
+
+/* Slow float for 3D artifact */
+@keyframes float {
+  0%, 100% { transform: translateY(0px) rotateY(0deg); }
+  33%       { transform: translateY(-12px) rotateY(8deg); }
+  66%       { transform: translateY(-6px) rotateY(-5deg); }
+}
+.animate-float { animation: float 7s ease-in-out infinite; }
+
+/* Chromatic shimmer on prism */
+@keyframes prismShimmer {
+  0%   { filter: hue-rotate(0deg) brightness(1); }
+  50%  { filter: hue-rotate(15deg) brightness(1.08); }
+  100% { filter: hue-rotate(0deg) brightness(1); }
+}
+.animate-prism-shimmer { animation: prismShimmer 6.65s ease-in-out infinite; }
+
+/* Duplicate ghost animation for hero */
+@keyframes ghostDuplicate {
+  0%   { opacity: 0; transform: translate(0, 0) scale(1); }
+  20%  { opacity: 0.45; transform: translate(18px, -10px) scale(1.02); }
+  40%  { opacity: 0.6; transform: translate(28px, -18px) scale(1.03); }
+  60%  { opacity: 0.35; transform: translate(18px, -10px) scale(1.01); }
+  80%  { opacity: 0.15; transform: translate(8px, -4px) scale(1); }
+  100% { opacity: 0; transform: translate(0, 0) scale(1); }
+}
+.animate-ghost-duplicate { animation: ghostDuplicate 4s var(--ease-signature) infinite; }
+
+/* Counter up (for stat numbers) */
+@keyframes countUp {
+  from { opacity: 0; transform: translateY(10px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+.animate-count-up { animation: countUp 0.5s var(--ease-out-expo) both; }
+
+/* Progress indeterminate */
+@keyframes progress-indeterminate {
+  0%   { transform: translateX(-100%); }
+  100% { transform: translateX(400%); }
+}
+.progress-indeterminate { animation: progress-indeterminate 1.4s ease-in-out infinite; }
+
+/* Skeleton shimmer */
+@keyframes shimmer {
+  0%   { background-position: -400px 0; }
+  100% { background-position: 400px 0; }
+}
+.skeleton {
+  background: linear-gradient(90deg,
+    var(--color-graphite) 25%,
+    var(--color-slate) 50%,
+    var(--color-graphite) 75%);
+  background-size: 800px 100%;
+  animation: shimmer 1.6s infinite;
+}
+
+/* Pulse ring for live indicators */
+@keyframes pulseRing {
+  0%   { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(42,127,255,0.4); }
+  70%  { transform: scale(1); box-shadow: 0 0 0 8px rgba(42,127,255,0); }
+  100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(42,127,255,0); }
+}
+.animate-pulse-ring { animation: pulseRing 2s infinite; }
+
+/* Rotating gear-like slow spin */
+@keyframes slowSpin {
+  from { transform: rotate(0deg); }
+  to   { transform: rotate(360deg); }
+}
+.animate-slow-spin { animation: slowSpin 20s linear infinite; }
+
+/* Copper gradient text */
+.text-copper-gradient {
+  background: linear-gradient(103deg, #ae9357, #ffd07a 40%, #ae9357 70%, rgba(189,157,79,0));
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+/* Glowing border util */
+.border-glow-copper {
+  box-shadow: 0 0 0 1px rgba(204,145,102,0.3), 0 0 20px rgba(204,145,102,0.08);
+}
+
+/* Noise texture overlay */
+.noise-overlay::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  opacity: 0.025;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)'/%3E%3C/svg%3E");
+  pointer-events: none;
+  border-radius: inherit;
+}

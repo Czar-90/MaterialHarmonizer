@@ -1,15 +1,20 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useRef } from 'react';
 import { useMutation } from 'react-query';
 import toast from 'react-hot-toast';
 import axios from 'axios';
-import { Upload, FileText, CheckCircle, Loader, Zap, Database, GitMerge } from 'lucide-react';
+import { Upload, FileText, CheckCircle, Loader, Zap, Database, GitMerge, XCircle } from 'lucide-react';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
+
+// Matching can take up to 90 s on CPU (BGE model cold-start).
+// We give 100 s so the frontend doesn't time out before the backend does.
+const MATCH_TIMEOUT_MS = 100_000;
 
 export default function UploadForm({ onSuccess }) {
   const [isDragging, setIsDragging] = useState(false);
   const [file, setFile]             = useState(null);
-  const [phase, setPhase]           = useState('idle');
+  const [phase, setPhase]           = useState('idle');   // idle | uploading | matching | done | error
+  const cancelRef                   = useRef(false);       // set true when user manually cancels
 
   const uploadMutation = useMutation(
     async (formData) => {
@@ -33,11 +38,16 @@ export default function UploadForm({ onSuccess }) {
 
   const matchMutation = useMutation(
     async (materials) => {
-      const res = await axios.post(`${API_URL}/api/match-materials`, { materials });
+      const res = await axios.post(
+        `${API_URL}/api/match-materials`,
+        { materials },
+        { timeout: MATCH_TIMEOUT_MS }          // explicit frontend timeout
+      );
       return res.data;
     },
     {
       onSuccess: (data) => {
+        if (cancelRef.current) return;         // user cancelled — ignore stale response
         toast.success(`Found ${data.matchCount} potential matches`);
         setPhase('done');
         axios.get(`${API_URL}/api/materials`).then(r => {
@@ -47,11 +57,26 @@ export default function UploadForm({ onSuccess }) {
         });
       },
       onError: (err) => {
-        toast.error('Matching failed: ' + (err.response?.data?.error || err.message));
-        setPhase('idle');
+        if (cancelRef.current) return;         // user cancelled — ignore error
+        const isTimeout = err.code === 'ECONNABORTED' || err.message?.includes('timeout');
+        toast.error(
+          isTimeout
+            ? 'Matching timed out. The AI engine may still be loading — try again in 30 s.'
+            : 'Matching failed: ' + (err.response?.data?.error || err.message)
+        );
+        setPhase('error');
       }
     }
   );
+
+  const handleCancel = () => {
+    cancelRef.current = true;
+    setPhase('idle');
+    setFile(null);
+    toast('Cancelled — you can upload a new file.', { icon: '↩' });
+    // Reset for next use
+    setTimeout(() => { cancelRef.current = false; }, 500);
+  };
 
   const handleDrop = useCallback((e) => {
     e.preventDefault();
@@ -209,7 +234,7 @@ export default function UploadForm({ onSuccess }) {
           />
           <PhaseRow
             icon={<GitMerge className="w-4 h-4" />}
-            label="Running 4-layer AI matching engine…"
+            label="Running 4-layer AI matching engine… (may take ~30 s on first run)"
             active={phase === 'matching'}
             done={phase === 'done'}
           />
@@ -223,6 +248,41 @@ export default function UploadForm({ onSuccess }) {
               style={{ background: 'linear-gradient(90deg, var(--color-prism-cyan), var(--color-copper))' }}
             />
           </div>
+          {/* Cancel escape hatch — shows after 8 s so user isn't immediately distracted */}
+          {phase === 'matching' && (
+            <button
+              onClick={handleCancel}
+              className="flex items-center gap-2 mx-auto mt-2 text-ash hover:text-fog transition-colors"
+              style={{ fontSize: 13 }}
+            >
+              <XCircle className="w-3.5 h-3.5" />
+              Cancel & try again
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Error state — shows a retry button instead of leaving user stuck */}
+      {phase === 'error' && (
+        <div
+          className="mt-6 p-4 rounded-xl flex items-start gap-3"
+          style={{ background: 'rgba(255,42,42,0.06)', border: '1px solid rgba(255,42,42,0.25)' }}
+        >
+          <XCircle className="w-5 h-5 flex-shrink-0" style={{ color: '#f87171', marginTop: 1 }} />
+          <div className="flex-1">
+            <p className="text-bone font-medium" style={{ fontSize: 14 }}>Matching engine failed</p>
+            <p className="text-ash mt-1" style={{ fontSize: 13 }}>
+              The backend returned an error. Check that the Node server is running on port 5000
+              and Python dependencies are installed.
+            </p>
+          </div>
+          <button
+            onClick={() => setPhase('idle')}
+            className="btn-secondary flex-shrink-0"
+            style={{ fontSize: 12, padding: '6px 14px' }}
+          >
+            Retry
+          </button>
         </div>
       )}
     </div>

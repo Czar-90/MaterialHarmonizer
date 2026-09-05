@@ -1,65 +1,121 @@
-const { spawn } = require('child_process');
-const path = require('path');
-
 /**
- * Call the Python matching engine as a child process.
- * Sends materials as JSON via stdin, receives matches as JSON via stdout.
+ * pythonBridge.js
+ * ───────────────
+ * Spawns the Python matching engine as a child process.
+ * Sends materials JSON via stdin, receives matches JSON via stdout.
+ *
+ * Key reliability fixes over v1:
+ *  - Timeout reduced to 90 s (BGE + SpaCy load in <30 s on CPU)
+ *  - SIGKILL fallback if SIGTERM doesn't stop the process
+ *  - All Python stderr is piped to Node console (no silent swallow)
+ *  - Robust JSON extraction: strips any non-JSON leading lines from stdout
+ *  - Promise never hangs: error/close/timeout all call reject/resolve exactly once
  */
+
+const { spawn }  = require('child_process');
+const path       = require('path');
+
+const TIMEOUT_MS = 90_000;   // 90 seconds — enough for BGE cold-start on CPU
+
 async function callPythonMatchingEngine(materialsData) {
   return new Promise((resolve, reject) => {
-    const pythonExecutable = process.env.PYTHON_PATH || 'python3';
+    let settled = false;
+
+    const settle = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      fn(value);
+    };
+
+    // ── Spawn ──────────────────────────────────────────────────────────────
+    const pythonBin  = process.env.PYTHON_PATH || 'python3';
     const scriptPath = path.join(__dirname, '../python/matching_engine.py');
 
-    const pythonProcess = spawn(pythonExecutable, [scriptPath], {
-      env: { ...process.env }
+    const child = spawn(pythonBin, [scriptPath], {
+      env: { ...process.env, PYTHONUNBUFFERED: '1' },   // ensure stdout flushed immediately
     });
 
-    let output = '';
-    let errorOutput = '';
+    let stdout = '';
+    let stderr = '';
 
-    // Send materials as JSON to Python stdin
-    pythonProcess.stdin.write(JSON.stringify(materialsData));
-    pythonProcess.stdin.end();
+    // ── Hard timeout ───────────────────────────────────────────────────────
+    const timer = setTimeout(() => {
+      console.error(`[PythonBridge] Timeout after ${TIMEOUT_MS / 1000}s — killing process`);
+      child.kill('SIGTERM');
+      setTimeout(() => { try { child.kill('SIGKILL'); } catch (_) {} }, 3000);
+      settle(reject, new Error(`Python matching engine timed out after ${TIMEOUT_MS / 1000}s`));
+    }, TIMEOUT_MS);
 
-    pythonProcess.stdout.on('data', (data) => {
-      output += data.toString();
+    // ── Collect stdout ─────────────────────────────────────────────────────
+    child.stdout.on('data', (chunk) => { stdout += chunk.toString(); });
+
+    // ── Forward stderr to console (so you can see model loading progress) ─
+    child.stderr.on('data', (chunk) => {
+      const msg = chunk.toString().trim();
+      stderr += msg + '\n';
+      // Only print non-empty lines to avoid log spam
+      if (msg) console.log('[Python]', msg);
     });
 
-    pythonProcess.stderr.on('data', (data) => {
-      errorOutput += data.toString();
-      // Log stderr as info (Python warnings, progress logs)
-      console.log('[Python]', data.toString().trim());
-    });
-
-    pythonProcess.on('close', (code) => {
+    // ── Process exited ─────────────────────────────────────────────────────
+    child.on('close', (code) => {
       if (code !== 0) {
-        reject(new Error(`Python process exited with code ${code}: ${errorOutput}`));
-      } else {
-        try {
-          // Find first valid JSON line
-          const lines = output.trim().split('\n');
-          const jsonLine = lines.find(l => l.trim().startsWith('['));
-          if (!jsonLine) {
-            reject(new Error('No valid JSON array found in Python output'));
-            return;
-          }
-          const matches = JSON.parse(jsonLine);
-          resolve(matches);
-        } catch (e) {
-          reject(new Error(`Failed to parse Python output: ${e.message}\nOutput: ${output.slice(0, 200)}`));
-        }
+        const errSnippet = stderr.slice(-500);   // last 500 chars of stderr
+        settle(
+          reject,
+          new Error(
+            `Python exited with code ${code}.\n` +
+            `Stderr tail:\n${errSnippet || '(empty)'}\n` +
+            `Stdout: ${stdout.slice(0, 200) || '(empty)'}`
+          )
+        );
+        return;
+      }
+
+      // Parse the first JSON array found in stdout
+      // (Python may emit INFO lines before the JSON if logging goes to stdout)
+      const lines = stdout.split('\n');
+      const jsonLine = lines.find((l) => {
+        const trimmed = l.trim();
+        return trimmed.startsWith('[') || trimmed.startsWith('{');
+      });
+
+      if (!jsonLine) {
+        settle(
+          reject,
+          new Error(
+            `Python exited cleanly but produced no JSON.\n` +
+            `stdout: ${stdout.slice(0, 300)}`
+          )
+        );
+        return;
+      }
+
+      try {
+        const matches = JSON.parse(jsonLine.trim());
+        settle(resolve, Array.isArray(matches) ? matches : []);
+      } catch (parseErr) {
+        settle(
+          reject,
+          new Error(`Failed to parse Python JSON: ${parseErr.message}\nLine: ${jsonLine.slice(0, 200)}`)
+        );
       }
     });
 
-    pythonProcess.on('error', (err) => {
-      reject(new Error(`Failed to spawn Python process: ${err.message}`));
+    // ── Spawn error (e.g. python3 not found) ──────────────────────────────
+    child.on('error', (err) => {
+      settle(reject, new Error(`Failed to spawn Python: ${err.message}`));
     });
 
-    // Timeout after 5 minutes
-    setTimeout(() => {
-      pythonProcess.kill();
-      reject(new Error('Python matching engine timed out after 5 minutes'));
-    }, 5 * 60 * 1000);
+    // ── Write materials to stdin ───────────────────────────────────────────
+    try {
+      const payload = JSON.stringify(materialsData);
+      child.stdin.write(payload);
+      child.stdin.end();
+    } catch (writeErr) {
+      settle(reject, new Error(`Failed to write to Python stdin: ${writeErr.message}`));
+    }
   });
 }
 
