@@ -16,6 +16,7 @@ frontend/.env
 
 # Uploaded files
 backend/uploads/
+Take-frontend/
 
 # Python
 __pycache__/

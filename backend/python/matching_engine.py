@@ -33,8 +33,8 @@ def _get_encoder():
     if _encoder is None:
         try:
             from sentence_transformers import SentenceTransformer
-            logging.info("[MatchEngine] Loading BAAI/bge-base-en-v1.5 on CPU …")
-            _encoder = SentenceTransformer("BAAI/bge-base-en-v1.5", device="cpu")
+            logging.info("[MatchEngine] Loading BAAI/bge-base-en-v1.5 on GPU …")
+            _encoder = SentenceTransformer("BAAI/bge-base-en-v1.5", device="cuda")
             logging.info("[MatchEngine] BGE model loaded.")
         except Exception as exc:
             logging.warning(f"[MatchEngine] Could not load BGE model: {exc}. Vector layer disabled.")
