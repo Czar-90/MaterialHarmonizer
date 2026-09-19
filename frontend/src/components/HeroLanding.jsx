@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import SteelBearingArtifact from './SteelBearingArtifact';
+import matriXLogo from '../assets/matrix_logo.jpg';
 import { ArrowRight, IndianRupee, AlertTriangle, Layers, Cpu } from 'lucide-react';
 
 /* ─── Animated counter hook ─── */
@@ -39,7 +39,7 @@ const HERO_PHASES = [
   {
     id: 'solution',
     eyebrow: 'THE SOLUTION',
-    headingLines: ['Material', 'Harmonizer.'],
+    headingLines: ['Matri', 'X.'],
     subLines: ['AI that reads, matches & merges', 'every duplicate. Automatically.'],
     accent: 'text-paper-white',
   },
@@ -184,9 +184,20 @@ export default function HeroLanding({ onEnterApp }) {
           </p>
         </div>
 
-        {/* ── Right: Bearing Artifact ── */}
+        {/* ── Right: MatriX Logo ── */}
         <div className="flex-shrink-0 z-10 flex items-center justify-center lg:justify-end w-full lg:w-auto">
-          <SteelBearingArtifact size={360} />
+          <img
+            src={matriXLogo}
+            alt="MatriX"
+            style={{
+              width: 320,
+              height: 320,
+              objectFit: 'contain',
+              borderRadius: 24,
+              filter: 'drop-shadow(0 0 60px rgba(0,196,204,0.25)) drop-shadow(0 0 120px rgba(0,71,171,0.2))',
+              animation: 'float 6s ease-in-out infinite',
+            }}
+          />
         </div>
 
       </section>

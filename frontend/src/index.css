@@ -466,3 +466,226 @@
   pointer-events: none;
   border-radius: inherit;
 }
+
+
+/* ═══════════════════════════════════════════════════════════
+   MatriX App Shell — Light Theme (matches Take-frontend)
+   ═══════════════════════════════════════════════════════════ */
+
+:root {
+  --bg-primary:       #FFFFFF;
+  --bg-secondary:     #F8FAFC;
+  --bg-tertiary:      #F1F5F9;
+  --accent-primary:   #2563EB;
+  --accent-secondary: #3B82F6;
+  --accent-light:     #EFF6FF;
+  --success:          #10B981;
+  --success-light:    #ECFDF5;
+  --warning:          #F59E0B;
+  --warning-light:    #FFFBEB;
+  --danger:           #EF4444;
+  --text-primary:     #0F172A;
+  --text-secondary:   #475569;
+  --text-tertiary:    #94A3B8;
+  --border-color:     #E2E8F0;
+  --shadow-sm:        0 1px 2px rgba(0,0,0,0.05);
+  --shadow-md:        0 4px 6px -1px rgba(0,0,0,0.1), 0 2px 4px -1px rgba(0,0,0,0.06);
+  --shadow-lg:        0 10px 15px -3px rgba(0,0,0,0.1);
+}
+
+.app-container {
+  display: flex;
+  height: 100vh;
+  width: 100vw;
+  overflow: hidden;
+  background-color: var(--bg-secondary);
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  color: var(--text-primary);
+}
+
+.sidebar {
+  width: 240px;
+  background: var(--bg-primary);
+  border-right: 1px solid var(--border-color);
+  display: flex;
+  flex-direction: column;
+  z-index: 10;
+  flex-shrink: 0;
+}
+
+.sidebar-header {
+  height: 64px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 20px;
+  border-bottom: 1px solid var(--border-color);
+  cursor: pointer;
+  transition: background 0.2s;
+}
+.sidebar-header:hover { background: var(--bg-secondary); }
+
+.nav-menu { padding: 12px 10px; display: flex; flex-direction: column; gap: 2px; flex: 1; }
+
+.nav-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  color: var(--text-secondary);
+  font-weight: 500;
+  font-size: 0.875rem;
+  transition: all 0.2s;
+  cursor: pointer;
+  text-decoration: none;
+  user-select: none;
+}
+.nav-item:hover { background: var(--bg-secondary); color: var(--text-primary); }
+.nav-item.active { background: var(--accent-light); color: var(--accent-primary); font-weight: 600; }
+
+.main-content { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+
+.topbar {
+  height: 64px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 32px;
+  border-bottom: 1px solid var(--border-color);
+  background: var(--bg-primary);
+  flex-shrink: 0;
+  z-index: 5;
+}
+.topbar-title { font-size: 1.0625rem; font-weight: 600; color: var(--text-primary); }
+.topbar-actions { display: flex; align-items: center; gap: 12px; }
+
+.content-area { flex: 1; padding: 28px 32px; overflow-y: auto; background-color: var(--bg-secondary); }
+
+/* Stat cards */
+.stat-card {
+  background: var(--bg-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  padding: 20px 24px;
+  border-left: 4px solid var(--accent-primary);
+  transition: box-shadow 0.2s;
+}
+.stat-card:hover { box-shadow: var(--shadow-md); }
+.stat-card.success { border-left-color: var(--success); }
+.stat-card.warning { border-left-color: var(--warning); }
+.stat-card-label { font-size: 0.8125rem; color: var(--text-secondary); font-weight: 500; margin-bottom: 8px; }
+.stat-card-value { font-size: 1.875rem; font-weight: 700; color: var(--text-primary); line-height: 1.2; }
+.stat-card-sub { font-size: 0.8125rem; color: var(--text-secondary); margin-top: 4px; }
+
+.glass-panel {
+  background: var(--bg-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  padding: 24px;
+  transition: box-shadow 0.2s ease;
+}
+.glass-panel:hover { box-shadow: var(--shadow-md); }
+
+.grid-3 { display: grid; grid-template-columns: repeat(3,1fr); gap: 20px; margin-bottom: 24px; }
+.grid-2-1 { display: grid; grid-template-columns: 2fr 1fr; gap: 20px; margin-bottom: 24px; }
+
+.btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  padding: 8px 16px; border-radius: 6px; font-weight: 500; font-size: 0.875rem;
+  transition: all 0.2s ease; cursor: pointer; border: none; gap: 8px;
+  font-family: 'Inter', sans-serif;
+}
+.btn-primary { background: var(--accent-primary); color: white; }
+.btn-primary:hover { background: var(--accent-secondary); transform: translateY(-1px); box-shadow: var(--shadow-md); }
+.btn-outline { background: white; border: 1px solid var(--border-color); color: var(--text-secondary); }
+.btn-outline:hover { border-color: var(--text-tertiary); color: var(--text-primary); background: var(--bg-secondary); }
+
+.badge { padding: 3px 9px; border-radius: 9999px; font-size: 0.7rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+.badge-success { background: var(--success-light); color: var(--success); border: 1px solid rgba(16,185,129,0.2); }
+.badge-warning { background: var(--warning-light); color: var(--warning); border: 1px solid rgba(245,158,11,0.2); }
+.badge-primary  { background: var(--accent-light);  color: var(--accent-primary); border: 1px solid rgba(37,99,235,0.2); }
+
+.data-table-wrapper { border-radius: 8px; border: 1px solid var(--border-color); background: var(--bg-primary); overflow: hidden; }
+.data-table { width: 100%; border-collapse: collapse; text-align: left; }
+.data-table th { background: var(--bg-tertiary); color: var(--text-secondary); font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; padding: 12px 16px; border-bottom: 1px solid var(--border-color); }
+.data-table td { padding: 12px 16px; border-bottom: 1px solid var(--border-color); color: var(--text-primary); font-size: 0.875rem; }
+.data-table tr:last-child td { border-bottom: none; }
+.data-table tr:hover td { background: var(--bg-secondary); }
+
+.content-area::-webkit-scrollbar { width: 6px; }
+.content-area::-webkit-scrollbar-track { background: transparent; }
+.content-area::-webkit-scrollbar-thumb { background: var(--border-color); border-radius: 3px; }
+
+/* ══ OVERRIDE: remap dark obsidian tokens → light for the app shell ══ */
+:root {
+  /* These vars are used by UploadForm.jsx inline styles — remap to light */
+  --surface-panel:      #FFFFFF;
+  --surface-floating:   #F1F5F9;
+  --color-graphite:     #E2E8F0;
+  --color-slate:        #CBD5E1;
+  --color-smoke:        #94A3B8;
+  --color-ash:          #64748B;
+  --color-mist:         #475569;
+  --color-steel:        #64748B;
+  --color-fog:          #64748B;
+  --color-bone:         #0F172A;
+  --color-paper-white:  #0F172A;
+  --color-obsidian:     #FFFFFF;
+  --color-carbon:       #F8FAFC;
+  --color-prism-cyan:   #2563EB;
+  --color-copper:       #D97706;
+  --color-copper-dim:   #F59E0B;
+  --color-prism-lime:   #10B981;
+  --color-prism-red:    #EF4444;
+  /* Keep bg to light */
+  background-color: #F8FAFC;
+  color: #0F172A;
+}
+
+/* Force the root html/body to light background */
+html, body, #root { background: #F8FAFC !important; color: #0F172A !important; }
+
+/* Override UploadForm dark drop zone - it reads these via CSS vars */
+#upload-dropzone {
+  background: #FFFFFF !important;
+  border-color: #CBD5E1 !important;
+}
+
+/* Override the "Expected CSV columns" info block */
+.upload-info-block {
+  background: #F1F5F9 !important;
+  border-color: #E2E8F0 !important;
+}
+
+/* Override btn-secondary for light mode */
+.btn-secondary {
+  background: #FFFFFF;
+  border: 1px solid #E2E8F0;
+  color: #475569;
+  padding: 7px 14px;
+  border-radius: 6px;
+  font-size: 0.875rem;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+.btn-secondary:hover { border-color: #94A3B8; color: #0F172A; background: #F8FAFC; }
+
+/* btn-primary light override */
+.btn-primary {
+  background: #2563EB !important;
+  color: white !important;
+  border: none !important;
+}
+.btn-primary:hover { background: #3B82F6 !important; }
+
+/* Phase row light override */
+.animate-slide-up { animation: slideUp 0.3s ease-out; }
+@keyframes slideUp {
+  from { opacity: 0; transform: translateY(12px); }
+  to   { opacity: 1; transform: translateY(0); }
+}

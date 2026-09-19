@@ -1,18 +1,17 @@
 """
-MaterialHarmonizer — Hybrid Matching Engine v2
-================================================
-Changes over v1:
-  * Embedding model: BAAI/bge-base-en-v1.5  (replaces all-MiniLM-L6-v2)
-    - Better domain vocabulary understanding for industrial/technical text
-    - Forced to CPU to conserve battery (device='cpu')
-  * SpaCy en_core_web_sm: extracts the ROOT NOUN of each description
-    (e.g. "Heavy Duty Industrial Lubricant Oil 500ml" -> "Oil")
-    (e.g. "Steel Ball Bearing M10 Grade 60"           -> "Bearing")
-  * Category-Mismatch Penalty:
-    If the BGE vector cosine similarity > 0.70 BUT the SpaCy root nouns
-    do NOT match, subtract 0.40 from the final score.
-    This prevents "Oil" vs "Bearing" from being flagged as a near-duplicate
-    just because both descriptions share adjectives like "Industrial Heavy Duty".
+MatriX — Matching Engine v3
+==============================
+Pipeline order:
+  PART 0-1  Data Ingestion & Preprocessing  (from part_0to4.py)
+  PART 2    NLP + Text Normalization         (from part_0to4.py)
+  PART 3    L1 Exact Match                   (from part_0to4.py)
+  FUZZY     Candidate Generation (RapidFuzz) (from part_0to4.py)
+  PART 4    4-Layer Hybrid AI Engine         (from original matching_engine.py)
+              Layer 1: Attribute Matching
+              Layer 2: Fuzzy (fuzzywuzzy/token_set_ratio)
+              Layer 3: Engineering Rules (spec comparison)
+              Layer 4: Semantic (BGE + SpaCy root-noun guard)
+  NMC       Standardized Code Generation     (new)
 """
 
 import json
@@ -20,265 +19,497 @@ import re
 import sys
 import logging
 
-from fuzzywuzzy import fuzz
 
-# ── Lazy singletons — loaded once on first use ───────────────────────────────
-_encoder  = None   # SentenceTransformer (BGE)
-_nlp      = None   # SpaCy model
+# ── Optional deps (graceful fallbacks) ───────────────────────────────────────
+try:
+    from rapidfuzz import fuzz as rf_fuzz, process as rf_process
+    HAS_RAPIDFUZZ = True
+except ImportError:
+    HAS_RAPIDFUZZ = False
+    logging.warning("[MatchEngine] rapidfuzz not installed — falling back to fuzzywuzzy")
+
+try:
+    from fuzzywuzzy import fuzz as fw_fuzz
+    HAS_FUZZYWUZZY = True
+except ImportError:
+    HAS_FUZZYWUZZY = False
+
+try:
+    import Levenshtein as lev_lib
+    HAS_LEVENSHTEIN = True
+except ImportError:
+    HAS_LEVENSHTEIN = False
+
+_encoder = None
+_nlp     = None
 
 
 def _get_encoder():
-    """Load BAAI/bge-base-en-v1.5 on CPU, cached after first call."""
     global _encoder
     if _encoder is None:
         try:
             from sentence_transformers import SentenceTransformer
-            logging.info("[MatchEngine] Loading BAAI/bge-base-en-v1.5 on GPU …")
+            logging.info("[MatchEngine] Loading BAAI/bge-base-en-v1.5 …")
             _encoder = SentenceTransformer("BAAI/bge-base-en-v1.5", device="cuda")
             logging.info("[MatchEngine] BGE model loaded.")
         except Exception as exc:
-            logging.warning(f"[MatchEngine] Could not load BGE model: {exc}. Vector layer disabled.")
+            logging.warning(f"[MatchEngine] Could not load BGE model: {exc}")
             _encoder = None
     return _encoder
 
 
 def _get_nlp():
-    """Load SpaCy en_core_web_sm, cached after first call."""
     global _nlp
     if _nlp is None:
         try:
             import spacy
             _nlp = spacy.load("en_core_web_sm")
-            logging.info("[MatchEngine] SpaCy en_core_web_sm loaded.")
         except Exception as exc:
-            logging.warning(f"[MatchEngine] Could not load SpaCy: {exc}. Root-noun guard disabled.")
+            logging.warning(f"[MatchEngine] SpaCy unavailable: {exc}")
             _nlp = None
     return _nlp
 
 
-# ── Cosine similarity (pure numpy, no sklearn needed) ────────────────────────
 def _cosine(v1, v2):
     import numpy as np
-    n1 = np.linalg.norm(v1)
-    n2 = np.linalg.norm(v2)
+    n1, n2 = float(np.linalg.norm(v1)), float(np.linalg.norm(v2))
     if n1 == 0 or n2 == 0:
         return 0.0
     return float(np.dot(v1, v2) / (n1 * n2))
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-class MaterialMatcherV2:
-    """
-    Four-layer hybrid matcher with SpaCy root-noun category guard.
+# PART 2 — NLP + TEXT NORMALIZATION  (from part_0to4.py)
+# ─────────────────────────────────────────────────────────────────────────────
 
-    Layers (applied in order, stops at first hit above threshold):
-      1. Exact match  — identical code or normalised description
-      2. Fuzzy match  — fuzzywuzzy token_set_ratio
-      3. Attribute    — numeric spec comparison (normalized units)
-      4. Semantic     — BGE cosine similarity + SpaCy root-noun guard
+WORD_MAP = {
+    "alternating current": "ac", "direct current": "dc",
+    "ampere": "a", "amperes": "a", "amp": "a", "amps": "a",
+    "volt": "v", "volts": "v", "kilovolt": "kv", "kilovolts": "kv",
+    "millimeter": "mm", "millimeters": "mm", "millimetre": "mm", "millimetres": "mm",
+    "centimeter": "cm", "centimeters": "cm", "centimetre": "cm", "centimetres": "cm",
+    "meter": "m", "meters": "m", "metre": "m", "metres": "m",
+    "pascal": "pa", "pascals": "pa", "bar": "bar", "bars": "bar",
+    "kilogram": "kg", "kilograms": "kg", "gram": "g", "grams": "g",
+    "diameter": "dia", "diam": "dia", "number": "no", "nos": "no",
+    "inch": "in", "inches": "in", "foot": "ft", "feet": "ft",
+}
+
+UNIT_PATTERN = re.compile(
+    r'(?P<number>\d+(?:\.\d+)?)\s*(?P<unit>mm|cm|m|kv|v|a|bar|pa|kg|g)\b',
+    flags=re.IGNORECASE
+)
+
+MISSING_TOKENS = {
+    "", "na", "n/a", "n.a", "n.a.", "nan", "null", "none", "nil",
+    "not available", "not applicable", "not specified", "not provided",
+    "unknown", "undefined", "-", "--", "---", ".", "..", "...", "?", "??", "???",
+}
+
+GENERIC_WORDS = {
+    "material", "type", "grade", "rating", "current", "voltage", "pressure",
+    "size", "industrial", "duty", "standard", "specification", "specifications",
+    "the", "and", "for", "with", "of", "is", "as", "to",
+}
+
+
+def _basic_clean(text: str) -> str:
+    text = str(text).lower()
+    text = text.replace("×", "x").replace("–", "-").replace("—", "-").replace("°", " deg ")
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _standardize_words(text: str) -> str:
+    text = _basic_clean(text)
+    for phrase, replacement in sorted(WORD_MAP.items(), key=lambda x: len(x[0]), reverse=True):
+        text = re.sub(rf'\b{re.escape(phrase)}\b', replacement, text)
+    return text
+
+
+def _normalize_number_units(text: str) -> str:
+    text = _standardize_words(text)
+
+    def _replace(m):
+        return f"{m.group('number')}{m.group('unit').lower()}"
+
+    return UNIT_PATTERN.sub(_replace, text)
+
+
+def _clean_text(text: str) -> str:
+    """Full NLP pipeline: clean → standardize → normalize units → strip punctuation."""
+    text = _normalize_number_units(text)
+    text = re.sub(r"[,;:()\[\]{}]", " ", text)
+    text = re.sub(r"(?<=\D)-(?=\D)", " ", text)
+    text = re.sub(r"(?<=\D)/(?=\D)", " ", text)
+    text = re.sub(r"[^a-z0-9.\-/ ]", " ", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _combine_desc_spec(desc: str, specs: str) -> str:
+    """Merge description and specifications, deduplicating tokens."""
+    desc_tokens = _clean_text(desc).split()
+    spec_tokens = _clean_text(specs).split()
+    seen = set(desc_tokens)
+    combined = list(desc_tokens)
+    for tok in spec_tokens:
+        if tok not in seen:
+            combined.append(tok)
+            seen.add(tok)
+    return " ".join(combined)
+
+
+def _sorted_token_text(text: str) -> str:
+    """Token-sorted canonical form (for exact match comparison)."""
+    return " ".join(sorted(set(text.split())))
+
+
+def _get_block_tokens(text: str) -> set:
+    tokens = re.findall(r'\b[a-z0-9]+\b', str(text).lower())
+    return {t for t in tokens if t not in GENERIC_WORDS and len(t) >= 2}
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# PART 3 — L1 EXACT MATCH + FUZZY CANDIDATE GENERATION  (from part_0to4.py)
+# ─────────────────────────────────────────────────────────────────────────────
+
+def _calculate_textual_similarity(text1: str, text2: str, desc1: str, desc2: str) -> float:
+    """
+    Weighted multi-metric textual similarity (from part_0to4.py §3.10):
+      30% Token Sort Ratio
+      30% Token Set Ratio
+      15% WRatio
+      10% Levenshtein
+      15% Description Token Set Ratio
+    """
+    if HAS_RAPIDFUZZ:
+        token_sort = rf_fuzz.token_sort_ratio(text1, text2)
+        token_set  = rf_fuzz.token_set_ratio(text1, text2)
+        wratio     = rf_fuzz.WRatio(text1, text2)
+        desc_score = rf_fuzz.token_set_ratio(desc1, desc2)
+    elif HAS_FUZZYWUZZY:
+        token_sort = fw_fuzz.token_sort_ratio(text1, text2)
+        token_set  = fw_fuzz.token_set_ratio(text1, text2)
+        wratio     = fw_fuzz.WRatio(text1, text2)
+        desc_score = fw_fuzz.token_set_ratio(desc1, desc2)
+    else:
+        return 0.0
+
+    if HAS_LEVENSHTEIN:
+        max_len = max(len(text1), len(text2), 1)
+        lev_score = (1 - lev_lib.distance(text1, text2) / max_len) * 100
+    else:
+        lev_score = token_sort  # fallback
+
+    return round(
+        token_sort * 0.30 +
+        token_set  * 0.30 +
+        wratio     * 0.15 +
+        lev_score  * 0.10 +
+        desc_score * 0.15,
+        2
+    )
+
+
+def _l1_exact_match_groups(materials: list) -> dict:
+    """
+    L1 Exact Match: group materials that have identical normalized_text.
+    Returns dict mapping normalized_text → list of material indices.
+    """
+    groups: dict = {}
+    for idx, mat in enumerate(materials):
+        norm = mat.get('_normalized_sorted', '')
+        if not norm:
+            continue
+        groups.setdefault(norm, []).append(idx)
+    # Only groups with 2+ members
+    return {k: v for k, v in groups.items() if len(v) >= 2}
+
+
+def _build_block_index(materials: list) -> dict:
+    """Token-based blocking index: token → set of material indices."""
+    index: dict = {}
+    for idx, mat in enumerate(materials):
+        for tok in _get_block_tokens(mat.get('_normalized_text', '')):
+            index.setdefault(tok, set()).add(idx)
+    return index
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# NMC CODE GENERATION  (new)
+# ─────────────────────────────────────────────────────────────────────────────
+
+CATEGORY_PREFIXES = {
+    'BEARING':   'BRG', 'ROLLER':    'BRG', 'BALL BEARING': 'BRG', 'THRUST': 'BRG', 'BUSHING': 'BRG',
+    'VALVE':     'VLV', 'GATE':      'VLV', 'BALL VALVE':   'VLV', 'GLOBE': 'VLV', 'CHECK': 'VLV',
+    'BOLT':      'BLT', 'SCREW':     'BLT', 'STUD':         'BLT', 'FASTENER': 'BLT', 'HEX BOLT': 'BLT',
+    'NUT':       'NUT', 'LOCKNUT':   'NUT',
+    'WASHER':    'WSH', 'SPRING WASHER': 'WSH', 'FLAT WASHER': 'WSH',
+    'PIPE':      'PIP', 'TUBE':      'PIP', 'TUBING':       'PIP', 'CONDUIT': 'PIP',
+    'HOSE':      'HOS',
+    'PLATE':     'PLT', 'SHEET':     'PLT', 'STRIP':        'PLT', 'BAR': 'PLT',
+    'MOTOR':     'MTR', 'PUMP':      'PMP', 'COMPRESSOR':   'CMP', 'TURBINE': 'TRB',
+    'SEAL':      'SLG', 'GASKET':    'GSK', 'O-RING':       'ORG', 'PACKING': 'PKG',
+    'FILTER':    'FLT', 'STRAINER':  'STR',
+    'CABLE':     'CAB', 'WIRE':      'WIR', 'CONDUCTOR':    'WIR',
+    'SWITCH':    'SWT', 'RELAY':     'RLY', 'CONTACTOR':    'CON', 'BREAKER': 'BKR',
+    'OIL':       'OIL', 'GREASE':   'GRS', 'LUBRICANT':    'LUB', 'COOLANT': 'CLT',
+    'COUPLING':  'CPL', 'FLANGE':   'FLG', 'ELBOW':        'ELB', 'TEE': 'TEE',
+    'GEARBOX':   'GBX', 'REDUCER':  'GBX',
+    'CONTACTOR': 'CON',
+}
+
+_NMC_COUNTERS: dict = {}
+
+
+def _generate_nmc_code(desc: str, specs: str, code: str, category: str) -> str:
+    """
+    Generate NMC code: NMC-[CATEGORY_PREFIX]-[SPEC_PART]-[SEQ]
+    e.g. NMC-BRG-6204Z-001
+    """
+    desc_upper  = desc.upper()
+    specs_upper = specs.upper()
+    code_upper  = code.upper()
+
+    # Category prefix
+    prefix = 'MAT'
+    for kw, pfx in CATEGORY_PREFIXES.items():
+        if kw in desc_upper or kw in code_upper:
+            prefix = pfx
+            break
+    if prefix == 'MAT' and category:
+        cat = category.upper()
+        for kw, pfx in CATEGORY_PREFIXES.items():
+            if kw in cat:
+                prefix = pfx
+                break
+
+    # Spec part: prefer alphanumeric tokens with digits from code or description
+    spec_part = _extract_spec_part(code_upper, desc_upper, specs_upper)
+
+    # Sequence number per prefix
+    _NMC_COUNTERS[prefix] = _NMC_COUNTERS.get(prefix, 0) + 1
+    seq = str(_NMC_COUNTERS[prefix]).zfill(3)
+
+    return f"NMC-{prefix}-{spec_part}-{seq}"
+
+
+def _extract_spec_part(code: str, desc: str, specs: str) -> str:
+    """Extract the most meaningful short alphanumeric spec identifier."""
+    # Strip leading prefix like "MAT-" or "BRG-" from code
+    clean_code = re.sub(r'^[A-Z]+-', '', code).replace('-', '').replace(' ', '')
+    if clean_code and len(clean_code) >= 2:
+        return clean_code[:8]
+
+    # Try to find numeric-containing token in desc/specs
+    combined = desc + ' ' + specs
+    matches = re.findall(r'\b([A-Z0-9]{2,10})\b', combined)
+    numeric_tokens = [t for t in matches if re.search(r'\d', t)]
+    if numeric_tokens:
+        return numeric_tokens[0][:8]
+    if matches:
+        return matches[0][:8]
+
+    return 'UNIQ'
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# MAIN ENGINE CLASS
+# ─────────────────────────────────────────────────────────────────────────────
+
+class MaterialMatcherV3:
+    """
+    MatriX Matching Engine v3
+    Pipeline:
+      1. Preprocessing (PART 1 from part_0to4.py): clean, validate mandatory fields
+      2. NLP Normalization (PART 2): standardize vocabulary, units, build combined text
+      3. L1 Exact Match (PART 3): identical normalized_text → guaranteed match group
+      4. RapidFuzz Candidate Generation: blocking + multi-metric fuzzy score
+      5. 4-Layer AI Engine (PART 4): attribute, fuzzy, engineering rules, semantic (BGE)
+      6. NMC Code Generation: assign standardized national code to each match pair
     """
 
-    # Keyword-based category map (fallback when SpaCy is unavailable)
     KEYWORD_CATEGORIES = {
-        'bearing':     ['bearing', 'roller', 'ball bearing', 'bushing', 'thrust bearing'],
-        'bolt':        ['bolt', 'screw', 'fastener', 'hex', 'stud'],
-        'nut':         ['nut', 'locknut', 'coupling nut'],
-        'washer':      ['washer', 'spring washer', 'flat washer'],
-        'pipe':        ['pipe', 'tube', 'tubing', 'conduit', 'hose'],
-        'plate':       ['plate', 'sheet', 'bar', 'strip', 'coil', 'flat'],
-        'motor':       ['motor', 'pump', 'compressor', 'turbine', 'gearbox'],
-        'valve':       ['valve', 'regulator', 'actuator', 'solenoid'],
-        'seal':        ['seal', 'gasket', 'o-ring', 'packing'],
-        'lubricant':   ['oil', 'grease', 'lubricant', 'coolant', 'fluid'],
-        'cable':       ['cable', 'wire', 'conductor', 'armoured'],
-        'switch':      ['switch', 'relay', 'contactor', 'breaker', 'fuse'],
-        'filter':      ['filter', 'strainer', 'separator'],
-        'coupling':    ['coupling', 'flange', 'union', 'elbow', 'tee'],
+        'bearing':   ['bearing', 'roller', 'ball bearing', 'bushing', 'thrust bearing'],
+        'bolt':      ['bolt', 'screw', 'fastener', 'hex', 'stud'],
+        'nut':       ['nut', 'locknut', 'coupling nut'],
+        'washer':    ['washer', 'spring washer', 'flat washer'],
+        'pipe':      ['pipe', 'tube', 'tubing', 'conduit', 'hose'],
+        'plate':     ['plate', 'sheet', 'bar', 'strip', 'coil', 'flat'],
+        'motor':     ['motor', 'pump', 'compressor', 'turbine', 'gearbox'],
+        'valve':     ['valve', 'regulator', 'actuator', 'solenoid'],
+        'seal':      ['seal', 'gasket', 'o-ring', 'packing'],
+        'lubricant': ['oil', 'grease', 'lubricant', 'coolant', 'fluid'],
+        'cable':     ['cable', 'wire', 'conductor', 'armoured'],
+        'switch':    ['switch', 'relay', 'contactor', 'breaker', 'fuse'],
+        'filter':    ['filter', 'strainer', 'separator'],
+        'coupling':  ['coupling', 'flange', 'union', 'elbow', 'tee'],
     }
 
-    # ── Unit normalisation maps ───────────────────────────────────────────────
-    _LENGTH = {'mm': 0.001, 'millimeter': 0.001, 'millimeters': 0.001, 'cm': 0.01,
-               'm': 1.0, 'meter': 1.0, 'meters': 1.0, 'in': 0.0254, 'inch': 0.0254, 'inches': 0.0254, 'ft': 0.3048, 'foot': 0.3048, 'feet': 0.3048}
-    _MASS   = {'g': 0.001, 'gm': 0.001, 'gram': 0.001, 'grams': 0.001, 'kg': 1.0, 'kilogram': 1.0, 'kilograms': 1.0,
-               'lb': 0.453592, 'lbs': 0.453592, 'oz': 0.028349}
-    _PRESSURE = {'bar': 1.0, 'bars': 1.0, 'psi': 0.0689476, 'pa': 0.00001, 'pascal': 0.00001, 'mpa': 10.0}
+    _LENGTH   = {'mm': 0.001, 'cm': 0.01, 'm': 1.0, 'in': 0.0254, 'inch': 0.0254, 'ft': 0.3048}
+    _MASS     = {'g': 0.001, 'gm': 0.001, 'kg': 1.0, 'lb': 0.453592, 'lbs': 0.453592}
+    _PRESSURE = {'bar': 1.0, 'psi': 0.0689476, 'pa': 0.00001, 'mpa': 10.0}
 
     def __init__(self):
         self.materials = []
         self.matches   = []
+        _NMC_COUNTERS.clear()
 
-    # ── Text helpers ──────────────────────────────────────────────────────────
+    # ── PART 1: Preprocessing ─────────────────────────────────────────────────
+
+    def _preprocess(self, mat: dict) -> dict:
+        """
+        Validate and clean a single material record (PART 1 logic from part_0to4.py).
+        Returns the mat dict with extra _norm fields, or None if invalid.
+        """
+        desc  = str(mat.get('desc', mat.get('Description', ''))).strip()
+        specs = str(mat.get('specs', mat.get('Specifications', ''))).strip()
+
+        # Standardize missing value tokens
+        def _is_valid(val):
+            if not val:
+                return False
+            return val.lower() not in MISSING_TOKENS and not re.fullmatch(r'[-_.?/]+', val)
+
+        # If description is invalid → skip (part_0to4 removes these)
+        if not _is_valid(desc):
+            return None
+
+        # Specs allowed to be empty (optional in our pipeline for matching)
+        if not _is_valid(specs):
+            specs = ''
+
+        # PART 2: NLP normalization
+        normalized_desc  = _clean_text(desc)
+        normalized_specs = _clean_text(specs)
+        normalized_text  = _combine_desc_spec(desc, specs)
+        token_sorted     = _sorted_token_text(normalized_text)
+
+        mat = dict(mat)
+        mat.update({
+            'desc':                desc,
+            'specs':               specs,
+            '_normalized_desc':    normalized_desc,
+            '_normalized_specs':   normalized_specs,
+            '_normalized_text':    normalized_text,
+            '_normalized_sorted':  token_sorted,
+        })
+        return mat
+
+    # ── Legacy clean (for layer2/3 within the engine) ─────────────────────────
 
     def _clean(self, text: str) -> str:
-        """Uppercase, collapse whitespace, strip punctuation clutter, standardize units."""
-        if not text or str(text).lower() in ['nan', 'null', 'none', 'na']:
-            return ""
-        text = str(text).lower()
-        # Unicode replacements
-        text = text.replace("×", "x").replace("–", "-").replace("—", "-")
-        # Standardize units
-        replacements = {
-            r'\bmillimeter(s)?\b': 'mm', r'\bcentimeter(s)?\b': 'cm', r'\bmeter(s)?\b': 'm',
-            r'\bkilogram(s)?\b': 'kg', r'\bgram(s)?\b': 'g', r'\binch(es)?\b': 'in',
-            r'\bfoot\b': 'ft', r'\bfeet\b': 'ft', r'\bpascal(s)?\b': 'pa',
-            r'\bdiameter\b': 'dia', r'\bdiam\b': 'dia', r'\bnumber(s)?\b': 'no', r'\bnos\b': 'no'
-        }
-        for old, new in replacements.items():
-            text = re.sub(old, new, text)
-        text = re.sub(r'[^\w\s\-./]', ' ', text)
-        return re.sub(r'\s+', ' ', text.upper().strip())
+        return _clean_text(text).upper()
+
+    # ── Unit normalisation ─────────────────────────────────────────────────────
 
     def _normalize_unit(self, value: float, unit: str):
-        unit = unit.lower().strip()
-        if unit in self._LENGTH:
-            return ('length', value * self._LENGTH[unit])
-        if unit in self._MASS:
-            return ('mass', value * self._MASS[unit])
-        if unit in self._PRESSURE:
-            return ('pressure', value * self._PRESSURE[unit])
+        u = unit.lower().strip()
+        if u in self._LENGTH:   return ('length',   value * self._LENGTH[u])
+        if u in self._MASS:     return ('mass',     value * self._MASS[u])
+        if u in self._PRESSURE: return ('pressure', value * self._PRESSURE[u])
         return ('unknown', value)
 
     def _extract_specs(self, spec_string: str) -> list:
-        """Pull numeric+unit pairs and dimensions from a spec string."""
-        if not spec_string or str(spec_string).lower() in ['nan', 'null', 'none', 'na']:
+        if not spec_string or str(spec_string).lower() in MISSING_TOKENS:
             return []
-        
         text = str(spec_string).lower()
         results = []
-        
-        # Dimensions like 50x50x5
-        dim_pattern = r'(\d+\.?\d*)\s*x\s*(\d+\.?\d*)(?:\s*x\s*(\d+\.?\d*))?'
-        dims = re.findall(dim_pattern, text)
-        if dims:
-            for d in dims:
-                results.append({'type': 'dimension', 'value': tuple(float(x) for x in d if x), 'original': 'x'.join(d)})
-                
-        # Value + Unit
-        pattern = r'(?:[a-z]*\s*[:=]?\s*)?(\d+\.?\d*)\s*(mm|cm|m|kg|g|gm|in|inch|ft|lb|oz|bar|psi|pa|mpa|v|kv|a)\b'
-        for value, unit in re.findall(pattern, text):
+        dim_pat = r'(\d+\.?\d*)\s*x\s*(\d+\.?\d*)(?:\s*x\s*(\d+\.?\d*))?'
+        for d in re.findall(dim_pat, text):
+            results.append({'type': 'dimension', 'value': tuple(float(x) for x in d if x), 'original': 'x'.join(d)})
+        val_pat = r'(?:[a-z]*\s*[:=]?\s*)?(\d+\.?\d*)\s*(mm|cm|m|kg|g|gm|in|inch|ft|lb|oz|bar|psi|pa|mpa|v|kv|a)\b'
+        for value, unit in re.findall(val_pat, text):
             n = self._normalize_unit(float(value), unit)
             if n:
                 results.append({'type': n[0], 'value': n[1], 'original': f"{value}{unit}"})
-                
         return results
 
-    # ── SpaCy root noun extraction ────────────────────────────────────────────
+    # ── SpaCy / keyword category ───────────────────────────────────────────────
 
-    def _get_root_noun(self, text: str) -> str | None:
-        """
-        Use SpaCy dependency parsing to find the syntactic ROOT of the sentence.
-        For an industrial description like:
-          "Heavy Duty Industrial Lubricant Oil Grade 32 500ml"
-        SpaCy parses "Oil" as the root noun.
-        Falls back to keyword-based category if SpaCy is unavailable.
-        """
+    def _get_root_noun(self, text: str):
         nlp = _get_nlp()
         if nlp is None:
-            return None  # Let keyword fallback handle it
-
-        doc = nlp(text.lower()[:256])  # Limit length for speed
-        # The ROOT token in dependency parse is the head of the sentence
+            return None
+        doc = nlp(text.lower()[:256])
         root = next((t for t in doc if t.dep_ == 'ROOT'), None)
         if root and root.pos_ in ('NOUN', 'PROPN'):
             return root.lemma_.lower()
-        # Fallback: pick first noun
         nouns = [t.lemma_.lower() for t in doc if t.pos_ in ('NOUN', 'PROPN')]
         return nouns[0] if nouns else None
 
     def _keyword_category(self, desc: str) -> str:
-        """Keyword-based category as fallback when SpaCy is unavailable."""
         desc_lower = desc.lower()
-        for cat, keywords in self.KEYWORD_CATEGORIES.items():
-            if any(kw in desc_lower for kw in keywords):
+        for cat, kws in self.KEYWORD_CATEGORIES.items():
+            if any(kw in desc_lower for kw in kws):
                 return cat
         return 'other'
 
-    def _roots_match(self, desc1: str, desc2: str) -> bool | None:
-        """
-        Returns:
-          True  — root nouns match (or cannot be determined)
-          False — root nouns are present and clearly different
-        """
-        r1 = self._get_root_noun(desc1)
-        r2 = self._get_root_noun(desc2)
-
+    def _roots_match(self, desc1: str, desc2: str) -> bool:
+        r1, r2 = self._get_root_noun(desc1), self._get_root_noun(desc2)
         if r1 is None or r2 is None:
-            # SpaCy unavailable — use keyword category instead
-            c1 = self._keyword_category(desc1)
-            c2 = self._keyword_category(desc2)
+            c1, c2 = self._keyword_category(desc1), self._keyword_category(desc2)
             if c1 == 'other' or c2 == 'other':
-                return True   # Can't determine — don't penalize
+                return True
             return c1 == c2
-
         return r1 == r2
 
-    # ── Layer 1: Exact match ──────────────────────────────────────────────────
+    # ── Layer 1: Exact code match ──────────────────────────────────────────────
 
     def _layer1_exact(self, m1: dict, m2: dict):
         code1 = m1.get('code', '').strip().upper()
         code2 = m2.get('code', '').strip().upper()
         if code1 and code1 == code2 and m1.get('cpse') != m2.get('cpse'):
             return 1.0, "Exact duplicate material code across CPSEs", 'exact'
-
-        # Combine description and specifications like part_0to4.py
-        d1 = self._clean(m1.get('desc', '') + ' ' + m1.get('specs', ''))
-        d2 = self._clean(m2.get('desc', '') + ' ' + m2.get('specs', ''))
-        
-        if d1 and d1 == d2:
-            return 0.98, "Exact description+specs match after normalization", 'exact'
-
+        s1 = m1.get('_normalized_sorted', '')
+        s2 = m2.get('_normalized_sorted', '')
+        if s1 and s1 == s2:
+            return 0.98, "Exact description+specs match after NLP normalization", 'exact'
         return None, None, None
 
-    # ── Layer 2: Fuzzy match ──────────────────────────────────────────────────
+    # ── Layer 2: RapidFuzz / fuzzywuzzy ───────────────────────────────────────
 
     def _layer2_fuzzy(self, m1: dict, m2: dict):
-        d1 = self._clean(m1.get('desc', '') + ' ' + m1.get('specs', ''))
-        d2 = self._clean(m2.get('desc', '') + ' ' + m2.get('specs', ''))
-        c1 = self._keyword_category(m1.get('desc', ''))
-        c2 = self._keyword_category(m2.get('desc', ''))
+        t1  = m1.get('_normalized_text', self._clean(m1.get('desc', '') + ' ' + m1.get('specs', '')))
+        t2  = m2.get('_normalized_text', self._clean(m2.get('desc', '') + ' ' + m2.get('specs', '')))
+        d1  = m1.get('desc', '')
+        d2  = m2.get('desc', '')
+        c1  = self._keyword_category(d1)
+        c2  = self._keyword_category(d2)
 
-        # Token set ratio handles word ordering differences well
-        raw = fuzz.token_set_ratio(d1, d2) / 100.0
+        # Use multi-metric similarity from part_0to4 §3.10
+        score_100 = _calculate_textual_similarity(t1, t2, d1, d2)
+        raw = score_100 / 100.0
 
-        # Cross-category hard penalty
+        # Cross-category penalty
         if c1 != c2 and c1 != 'other' and c2 != 'other':
             penalized = raw * 0.35
             if penalized >= 0.35:
-                return (penalized,
-                        f"Cross-category fuzzy ({c1}↔{c2}): {int(raw*100)}% text, penalised to {int(penalized*100)}%",
-                        'fuzzy')
+                return (penalized, f"Cross-category fuzzy ({c1}↔{c2}): {int(raw*100)}% text, penalised to {int(penalized*100)}%", 'fuzzy')
             return None, None, None
 
-        if raw >= 0.88:
-            return raw, f"Strong Fuzzy match {int(raw*100)}% ({c1})", 'fuzzy'
-
+        if raw >= 0.82:
+            return raw, f"RapidFuzz multi-metric {int(raw*100)}% ({c1})", 'fuzzy'
         return None, None, None
 
-    # ── Layer 3: Attribute match (Engineering Rules) ──────────────────────────
+    # ── Layer 3: Attribute / Engineering Rules ─────────────────────────────────
 
     def _layer3_attribute(self, m1: dict, m2: dict):
         c1 = self._keyword_category(m1.get('desc', ''))
         c2 = self._keyword_category(m2.get('desc', ''))
         if c1 != c2 and c1 != 'other' and c2 != 'other':
             return None, None, None
-
-        # Extract specifications from desc + specs
-        full_text1 = m1.get('desc', '') + ' ' + m1.get('specs', '')
-        full_text2 = m2.get('desc', '') + ' ' + m2.get('specs', '')
-        s1 = self._extract_specs(full_text1)
-        s2 = self._extract_specs(full_text2)
-        
+        full1 = m1.get('desc', '') + ' ' + m1.get('specs', '')
+        full2 = m2.get('desc', '') + ' ' + m2.get('specs', '')
+        s1 = self._extract_specs(full1)
+        s2 = self._extract_specs(full2)
         if not s1 or not s2:
             return None, None, None
-
         hits, total, mismatches = 0, 0, []
         for a in s1:
             for b in s2:
                 if a['type'] == b['type']:
                     total += 1
-                    
                     if a['type'] == 'dimension':
-                        # Tuples of dimensions
                         if a['value'] == b['value']:
                             hits += 1
                         else:
@@ -289,46 +520,35 @@ class MaterialMatcherV2:
                             hits += 1
                         else:
                             mismatches.append(f"{a['original']}↔{b['original']}")
-
-        if total == 0:
+        if total == 0 or mismatches:
             return None, None, None
-            
-        # Critical rule check: if any engineering attribute conflicts, abort match
-        if mismatches:
-            return None, None, None
-
         score = (hits / total) * 0.90
         if score >= 0.75:
-            note = f"Engineering rules passed: {hits}/{total} specs match perfectly"
-            return score, note, 'attribute'
-
+            return score, f"Engineering rules: {hits}/{total} specs match", 'attribute'
         return None, None, None
 
-    # ── Layer 4: Semantic (BGE) + SpaCy root-noun guard ──────────────────────
+    # ── Layer 4: Semantic (BGE + SpaCy) ───────────────────────────────────────
 
     def _layer4_semantic(self, m1: dict, m2: dict):
-        """
-        Compute BGE cosine similarity.
-        If similarity > 0.70 but SpaCy root nouns differ → apply -0.40 penalty.
-        This prevents "Lubricant Oil" from matching "Steel Bearing" at 85%.
-        """
         encoder = _get_encoder()
-        if encoder is None:
-            # BGE unavailable — fallback to simple fuzzy semantic proxy
-            d1 = self._clean(m1.get('desc', ''))
-            d2 = self._clean(m2.get('desc', ''))
-            score = fuzz.ratio(d1, d2) / 100.0
-            if score >= 0.75:
-                if self._roots_match(m1.get('desc', ''), m2.get('desc', '')):
-                    return score, f"Semantic proxy (no BGE): {int(score*100)}%", 'semantic'
-            return None, None, None
-
         desc1 = m1.get('desc', '')
         desc2 = m2.get('desc', '')
 
+        if encoder is None:
+            # Fallback: fuzz.ratio on normalized text
+            t1 = m1.get('_normalized_text', self._clean(desc1))
+            t2 = m2.get('_normalized_text', self._clean(desc2))
+            if HAS_RAPIDFUZZ:
+                score = rf_fuzz.ratio(t1, t2) / 100.0
+            elif HAS_FUZZYWUZZY:
+                score = fw_fuzz.ratio(t1, t2) / 100.0
+            else:
+                return None, None, None
+            if score >= 0.75 and self._roots_match(desc1, desc2):
+                return score, f"Semantic proxy (no BGE): {int(score*100)}%", 'semantic'
+            return None, None, None
+
         try:
-            # BGE recommends a query prefix for retrieval tasks but for
-            # symmetric sentence comparison we pass plain text.
             emb1, emb2 = encoder.encode([desc1, desc2], show_progress_bar=False)
             base_score = _cosine(emb1, emb2)
         except Exception as exc:
@@ -338,98 +558,165 @@ class MaterialMatcherV2:
         if base_score < 0.55:
             return None, None, None
 
-        # ── SpaCy root-noun guard ─────────────────────────────────────────────
-        roots_ok = self._roots_match(desc1, desc2)
-        penalty_applied = False
+        roots_ok    = self._roots_match(desc1, desc2)
         final_score = base_score
-
+        penalty     = False
         if base_score > 0.70 and not roots_ok:
-            # The AI is fooled by shared adjectives.
-            # Subtract 0.40 to push the pair below the human-review threshold.
             final_score = base_score - 0.40
-            penalty_applied = True
+            penalty = True
 
         if final_score < 0.70:
             return None, None, None
 
-        root1 = self._get_root_noun(desc1) or '?'
-        root2 = self._get_root_noun(desc2) or '?'
-
-        if penalty_applied:
-            reason = (
-                f"BGE similarity {int(base_score*100)}% — "
-                f"root-noun mismatch '{root1}'↔'{root2}' → "
-                f"-40% penalty → final {int(final_score*100)}%"
-            )
+        r1 = self._get_root_noun(desc1) or '?'
+        r2 = self._get_root_noun(desc2) or '?'
+        if penalty:
+            reason = f"BGE {int(base_score*100)}% — root-noun mismatch '{r1}'↔'{r2}' → -40% → final {int(final_score*100)}%"
         else:
-            reason = (
-                f"BGE semantic {int(final_score*100)}% "
-                f"(root '{root1}' confirmed)"
-            )
-
+            reason = f"BGE semantic {int(final_score*100)}% (root '{r1}' confirmed)"
         return round(final_score, 4), reason, 'semantic'
 
-    # ── Action thresholds ─────────────────────────────────────────────────────
+    # ── Action label (for reference, NOT auto-approval) ───────────────────────
 
     @staticmethod
     def _action(score: float) -> str:
-        if score >= 0.85:
-            return 'auto_merge'
-        if score >= 0.70:
+        """Returns suggested action — frontend always shows ALL as pending."""
+        if score >= 0.90:
+            return 'high_confidence'
+        if score >= 0.75:
             return 'human_review'
-        return 'keep_separate'
+        return 'low_confidence'
 
-    # ── Main matching loop ────────────────────────────────────────────────────
+    # ── Main matching pipeline ─────────────────────────────────────────────────
 
     def match_materials(self, materials_list: list) -> list:
         """
-        O(n²) pairwise comparison.
-        For large datasets (>500 rows) the semantic layer pre-filters
-        using ANN (approximate nearest neighbours) — add faiss-cpu for that.
+        Full pipeline:
+          PART 1+2: Preprocess + NLP normalize all materials
+          PART 3 L1: Find exact normalized-text matches
+          FUZZY: RapidFuzz blocking + candidate generation
+          PART 4: 4-layer AI engine on candidates
+          NMC: Generate standardized codes for all match pairs
         """
-        self.materials = materials_list
-        self.matches   = []
+        _NMC_COUNTERS.clear()
+        self.matches = []
 
-        layers = [
-            self._layer1_exact,
-            self._layer2_fuzzy,
-            self._layer3_attribute,
-            self._layer4_semantic,
-        ]
+        # ── PART 1+2: Preprocess ────────────────────────────────────────────
+        processed = []
+        for mat in materials_list:
+            p = self._preprocess(mat)
+            if p is not None:
+                processed.append(p)
+        self.materials = processed
+        n = len(processed)
+        logging.info(f"[MatchEngine] {len(materials_list)} input → {n} valid after preprocessing")
 
-        for i in range(len(materials_list)):
-            for j in range(i + 1, len(materials_list)):
-                m1 = materials_list[i]
-                m2 = materials_list[j]
+        if n < 2:
+            return []
 
+        # ── PART 3: L1 Exact Match ───────────────────────────────────────────
+        exact_groups = _l1_exact_match_groups(processed)
+        exact_pairs: set = set()
+
+        for norm_text, idxs in exact_groups.items():
+            for a in range(len(idxs)):
+                for b in range(a + 1, len(idxs)):
+                    i, j = idxs[a], idxs[b]
+                    pair_key = (min(i, j), max(i, j))
+                    if pair_key not in exact_pairs:
+                        exact_pairs.add(pair_key)
+                        m1, m2 = processed[i], processed[j]
+                        nmc = _generate_nmc_code(m1.get('desc', ''), m1.get('specs', ''), m1.get('code', ''), self._keyword_category(m1.get('desc', '')))
+                        self.matches.append(self._build_match(m1, m2, i, j, 1.0, "L1 Exact normalized text match", 'exact', nmc))
+
+        logging.info(f"[MatchEngine] L1 exact: {len(self.matches)} match pairs")
+
+        # ── FUZZY + PART 4: Candidate generation & AI layers ─────────────────
+        block_index = _build_block_index(processed)
+        seen_pairs: set = set(exact_pairs)
+
+        for i in range(n):
+            m1 = processed[i]
+            t1 = m1.get('_normalized_text', '')
+            tokens1 = _get_block_tokens(t1)
+
+            # Blocking: gather candidates sharing at least one meaningful token
+            candidate_idxs: set = set()
+            for tok in tokens1:
+                if tok in block_index:
+                    candidate_idxs.update(block_index[tok])
+            candidate_idxs.discard(i)
+
+            # Fallback: rapidfuzz process.extract
+            if not candidate_idxs and HAS_RAPIDFUZZ:
+                hits = rf_process.extract(
+                    t1,
+                    [p.get('_normalized_text', '') for p in processed],
+                    scorer=rf_fuzz.token_set_ratio,
+                    limit=12,
+                    score_cutoff=60,
+                )
+                candidate_idxs = {h[2] for h in hits if h[2] != i}
+
+            for j in sorted(candidate_idxs):
+                if j <= i:
+                    continue
+                pair_key = (i, j)
+                if pair_key in seen_pairs:
+                    continue
+
+                m2 = processed[j]
+                t2 = m2.get('_normalized_text', '')
+
+                # Part 0to4 §3 filter: shared tokens OR high textual similarity
+                tokens2 = _get_block_tokens(t2)
+                shared  = len(tokens1 & tokens2)
+                text_sim = _calculate_textual_similarity(t1, t2, m1.get('desc', ''), m2.get('desc', ''))
+
+                if not (shared >= 1 or text_sim >= 82):
+                    continue
+                if text_sim < 60:
+                    continue
+
+                # PART 4: 4-layer AI engine
                 score, reason, layer = None, None, None
-
-                for fn in layers:
+                for fn in [self._layer1_exact, self._layer2_fuzzy, self._layer3_attribute, self._layer4_semantic]:
                     score, reason, layer = fn(m1, m2)
                     if score is not None and score >= 0.70:
                         break
 
                 if score is not None and score >= 0.70:
-                    self.matches.append({
-                        'material1_id':   m1.get('id', i),
-                        'material2_id':   m2.get('id', j),
-                        'material1_code': m1.get('code', ''),
-                        'material1_desc': m1.get('desc', ''),
-                        'material1_cpse': m1.get('cpse', 'Unknown'),
-                        'material2_code': m2.get('code', ''),
-                        'material2_desc': m2.get('desc', ''),
-                        'material2_cpse': m2.get('cpse', 'Unknown'),
-                        'match_score':    round(float(score), 4),
-                        'match_reason':   reason,
-                        'match_layer':    layer,
-                        'layer':          layer,
-                        'action':         self._action(score),
-                        'status':         'pending',
-                        'category':       self._keyword_category(m1.get('desc', '')),
-                    })
+                    seen_pairs.add(pair_key)
+                    nmc = _generate_nmc_code(m1.get('desc', ''), m1.get('specs', ''), m1.get('code', ''), self._keyword_category(m1.get('desc', '')))
+                    self.matches.append(self._build_match(m1, m2, i, j, score, reason, layer, nmc))
 
         self.matches.sort(key=lambda x: x['match_score'], reverse=True)
+        logging.info(f"[MatchEngine] Total matches: {len(self.matches)}")
         return self.matches
+
+    def _build_match(self, m1, m2, i, j, score, reason, layer, nmc_code):
+        std_desc = m1.get('desc', '') if len(m1.get('desc', '')) >= len(m2.get('desc', '')) else m2.get('desc', '')
+        return {
+            'material1_id':           m1.get('id', i),
+            'material2_id':           m2.get('id', j),
+            'material1_code':         m1.get('code', ''),
+            'material1_desc':         m1.get('desc', ''),
+            'material1_cpse':         m1.get('cpse', m1.get('CPSE Name', 'Unknown')),
+            'material1_specs':        m1.get('specs', ''),
+            'material2_code':         m2.get('code', ''),
+            'material2_desc':         m2.get('desc', ''),
+            'material2_cpse':         m2.get('cpse', m2.get('CPSE Name', 'Unknown')),
+            'material2_specs':        m2.get('specs', ''),
+            'match_score':            round(float(score), 4),
+            'match_reason':           reason,
+            'match_layer':            layer,
+            'layer':                  layer,
+            'action':                 self._action(score),
+            'status':                 'pending',          # always pending — human decides
+            'category':               self._keyword_category(m1.get('desc', '')),
+            'recommended_code':       nmc_code,
+            'unified_description':    std_desc,
+        }
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -445,10 +732,10 @@ if __name__ == '__main__':
     try:
         materials = json.loads(raw)
     except json.JSONDecodeError as e:
-        logging.error(f"[MatchEngine] Invalid JSON input: {e}")
+        logging.error(f"[MatchEngine] Invalid JSON: {e}")
         print(json.dumps([]))
         sys.exit(1)
 
-    matcher = MaterialMatcherV2()
+    matcher = MaterialMatcherV3()
     matches = matcher.match_materials(materials)
     print(json.dumps(matches, ensure_ascii=False))
