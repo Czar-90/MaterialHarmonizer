@@ -97,10 +97,11 @@ class MaterialMatcherV2:
     }
 
     # ── Unit normalisation maps ───────────────────────────────────────────────
-    _LENGTH = {'mm': 0.001, 'millimeter': 0.001, 'cm': 0.01,
-               'm': 1.0, 'in': 0.0254, 'ft': 0.3048}
-    _MASS   = {'gm': 0.001, 'gram': 0.001, 'kg': 1.0,
-               'lb': 0.453592, 'oz': 0.028349}
+    _LENGTH = {'mm': 0.001, 'millimeter': 0.001, 'millimeters': 0.001, 'cm': 0.01,
+               'm': 1.0, 'meter': 1.0, 'meters': 1.0, 'in': 0.0254, 'inch': 0.0254, 'inches': 0.0254, 'ft': 0.3048, 'foot': 0.3048, 'feet': 0.3048}
+    _MASS   = {'g': 0.001, 'gm': 0.001, 'gram': 0.001, 'grams': 0.001, 'kg': 1.0, 'kilogram': 1.0, 'kilograms': 1.0,
+               'lb': 0.453592, 'lbs': 0.453592, 'oz': 0.028349}
+    _PRESSURE = {'bar': 1.0, 'bars': 1.0, 'psi': 0.0689476, 'pa': 0.00001, 'pascal': 0.00001, 'mpa': 10.0}
 
     def __init__(self):
         self.materials = []
@@ -109,10 +110,22 @@ class MaterialMatcherV2:
     # ── Text helpers ──────────────────────────────────────────────────────────
 
     def _clean(self, text: str) -> str:
-        """Uppercase, collapse whitespace, strip punctuation clutter."""
-        if not text:
+        """Uppercase, collapse whitespace, strip punctuation clutter, standardize units."""
+        if not text or str(text).lower() in ['nan', 'null', 'none', 'na']:
             return ""
-        text = re.sub(r'[^\w\s\-./]', ' ', str(text))
+        text = str(text).lower()
+        # Unicode replacements
+        text = text.replace("×", "x").replace("–", "-").replace("—", "-")
+        # Standardize units
+        replacements = {
+            r'\bmillimeter(s)?\b': 'mm', r'\bcentimeter(s)?\b': 'cm', r'\bmeter(s)?\b': 'm',
+            r'\bkilogram(s)?\b': 'kg', r'\bgram(s)?\b': 'g', r'\binch(es)?\b': 'in',
+            r'\bfoot\b': 'ft', r'\bfeet\b': 'ft', r'\bpascal(s)?\b': 'pa',
+            r'\bdiameter\b': 'dia', r'\bdiam\b': 'dia', r'\bnumber(s)?\b': 'no', r'\bnos\b': 'no'
+        }
+        for old, new in replacements.items():
+            text = re.sub(old, new, text)
+        text = re.sub(r'[^\w\s\-./]', ' ', text)
         return re.sub(r'\s+', ' ', text.upper().strip())
 
     def _normalize_unit(self, value: float, unit: str):
@@ -121,18 +134,32 @@ class MaterialMatcherV2:
             return ('length', value * self._LENGTH[unit])
         if unit in self._MASS:
             return ('mass', value * self._MASS[unit])
+        if unit in self._PRESSURE:
+            return ('pressure', value * self._PRESSURE[unit])
         return ('unknown', value)
 
     def _extract_specs(self, spec_string: str) -> list:
-        """Pull numeric+unit pairs from a spec string."""
-        if not spec_string:
+        """Pull numeric+unit pairs and dimensions from a spec string."""
+        if not spec_string or str(spec_string).lower() in ['nan', 'null', 'none', 'na']:
             return []
-        pattern = r'(?:[a-z]*\s*[:=]?\s*)?(\d+\.?\d*)\s*(mm|cm|m|kg|gm|in|ft|lb|oz)\b'
+        
+        text = str(spec_string).lower()
         results = []
-        for value, unit in re.findall(pattern, str(spec_string).lower()):
+        
+        # Dimensions like 50x50x5
+        dim_pattern = r'(\d+\.?\d*)\s*x\s*(\d+\.?\d*)(?:\s*x\s*(\d+\.?\d*))?'
+        dims = re.findall(dim_pattern, text)
+        if dims:
+            for d in dims:
+                results.append({'type': 'dimension', 'value': tuple(float(x) for x in d if x), 'original': 'x'.join(d)})
+                
+        # Value + Unit
+        pattern = r'(?:[a-z]*\s*[:=]?\s*)?(\d+\.?\d*)\s*(mm|cm|m|kg|g|gm|in|inch|ft|lb|oz|bar|psi|pa|mpa|v|kv|a)\b'
+        for value, unit in re.findall(pattern, text):
             n = self._normalize_unit(float(value), unit)
             if n:
                 results.append({'type': n[0], 'value': n[1], 'original': f"{value}{unit}"})
+                
         return results
 
     # ── SpaCy root noun extraction ────────────────────────────────────────────
@@ -193,24 +220,27 @@ class MaterialMatcherV2:
         if code1 and code1 == code2 and m1.get('cpse') != m2.get('cpse'):
             return 1.0, "Exact duplicate material code across CPSEs", 'exact'
 
-        d1 = self._clean(m1.get('desc', ''))
-        d2 = self._clean(m2.get('desc', ''))
+        # Combine description and specifications like part_0to4.py
+        d1 = self._clean(m1.get('desc', '') + ' ' + m1.get('specs', ''))
+        d2 = self._clean(m2.get('desc', '') + ' ' + m2.get('specs', ''))
+        
         if d1 and d1 == d2:
-            return 0.98, "Exact description match after normalization", 'exact'
+            return 0.98, "Exact description+specs match after normalization", 'exact'
 
         return None, None, None
 
     # ── Layer 2: Fuzzy match ──────────────────────────────────────────────────
 
     def _layer2_fuzzy(self, m1: dict, m2: dict):
-        d1 = self._clean(m1.get('desc', ''))
-        d2 = self._clean(m2.get('desc', ''))
+        d1 = self._clean(m1.get('desc', '') + ' ' + m1.get('specs', ''))
+        d2 = self._clean(m2.get('desc', '') + ' ' + m2.get('specs', ''))
         c1 = self._keyword_category(m1.get('desc', ''))
         c2 = self._keyword_category(m2.get('desc', ''))
 
+        # Token set ratio handles word ordering differences well
         raw = fuzz.token_set_ratio(d1, d2) / 100.0
 
-        # Cross-category hard penalty in fuzzy layer (belt-and-suspenders)
+        # Cross-category hard penalty
         if c1 != c2 and c1 != 'other' and c2 != 'other':
             penalized = raw * 0.35
             if penalized >= 0.35:
@@ -219,12 +249,12 @@ class MaterialMatcherV2:
                         'fuzzy')
             return None, None, None
 
-        if raw >= 0.85:
-            return raw, f"Fuzzy match {int(raw*100)}% ({c1})", 'fuzzy'
+        if raw >= 0.88:
+            return raw, f"Strong Fuzzy match {int(raw*100)}% ({c1})", 'fuzzy'
 
         return None, None, None
 
-    # ── Layer 3: Attribute match ──────────────────────────────────────────────
+    # ── Layer 3: Attribute match (Engineering Rules) ──────────────────────────
 
     def _layer3_attribute(self, m1: dict, m2: dict):
         c1 = self._keyword_category(m1.get('desc', ''))
@@ -232,8 +262,12 @@ class MaterialMatcherV2:
         if c1 != c2 and c1 != 'other' and c2 != 'other':
             return None, None, None
 
-        s1 = self._extract_specs(m1.get('specs', ''))
-        s2 = self._extract_specs(m2.get('specs', ''))
+        # Extract specifications from desc + specs
+        full_text1 = m1.get('desc', '') + ' ' + m1.get('specs', '')
+        full_text2 = m2.get('desc', '') + ' ' + m2.get('specs', '')
+        s1 = self._extract_specs(full_text1)
+        s2 = self._extract_specs(full_text2)
+        
         if not s1 or not s2:
             return None, None, None
 
@@ -242,20 +276,30 @@ class MaterialMatcherV2:
             for b in s2:
                 if a['type'] == b['type']:
                     total += 1
-                    denom = max(abs(a['value']), abs(b['value']), 1e-9)
-                    if abs(a['value'] - b['value']) / denom < 0.05:
-                        hits += 1
+                    
+                    if a['type'] == 'dimension':
+                        # Tuples of dimensions
+                        if a['value'] == b['value']:
+                            hits += 1
+                        else:
+                            mismatches.append(f"{a['original']}↔{b['original']}")
                     else:
-                        mismatches.append(f"{a['original']}↔{b['original']}")
+                        denom = max(abs(a['value']), abs(b['value']), 1e-9)
+                        if abs(a['value'] - b['value']) / denom < 0.05:
+                            hits += 1
+                        else:
+                            mismatches.append(f"{a['original']}↔{b['original']}")
 
         if total == 0:
             return None, None, None
+            
+        # Critical rule check: if any engineering attribute conflicts, abort match
+        if mismatches:
+            return None, None, None
 
-        score = (hits / total) * 0.85
-        if score >= 0.70:
-            note = f"{hits}/{total} specs match"
-            if mismatches:
-                note += f" (mismatches: {', '.join(mismatches[:2])})"
+        score = (hits / total) * 0.90
+        if score >= 0.75:
+            note = f"Engineering rules passed: {hits}/{total} specs match perfectly"
             return score, note, 'attribute'
 
         return None, None, None
