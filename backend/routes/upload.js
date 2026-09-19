@@ -51,7 +51,17 @@ router.post('/upload-materials', upload.single('file'), async (req, res) => {
   try {
     const materials = await processCsvFile(req.file.path);
 
+    if (materials.validationErrors && materials.validationErrors.length > 0) {
+      fs.unlink(req.file.path, () => {});
+      return res.status(400).json({
+        success: false,
+        error: 'CSV validation failed',
+        validationErrors: materials.validationErrors
+      });
+    }
+
     if (materials.length === 0) {
+      fs.unlink(req.file.path, () => {});
       return res.status(400).json({
         success: false,
         error: 'No valid materials found in CSV. Ensure columns: Material_Code, Description, CPSE'

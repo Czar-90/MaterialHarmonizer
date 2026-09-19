@@ -35,7 +35,9 @@ CREATE TABLE IF NOT EXISTS matches (
   approved_by VARCHAR(100),
   approved_at TIMESTAMP,
   notes TEXT,
-  created_at TIMESTAMP DEFAULT NOW()
+  created_at TIMESTAMP DEFAULT NOW(),
+  UNIQUE(material1_id, material2_id),
+  CHECK(material1_id < material2_id)
 );
 
 -- Audit log

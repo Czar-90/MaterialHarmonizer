@@ -4,37 +4,46 @@
  * Spawns the Python matching engine as a child process.
  * Sends materials JSON via stdin, receives matches JSON via stdout.
  *
- * Key reliability fixes over v1:
+ * Key reliability fixes:
  *  - Timeout reduced to 90 s (BGE + SpaCy load in <30 s on CPU)
  *  - SIGKILL fallback if SIGTERM doesn't stop the process
  *  - All Python stderr is piped to Node console (no silent swallow)
- *  - Robust JSON extraction: strips any non-JSON leading lines from stdout
+ *  - Robust JSON extraction: handles multi-line JSON by extracting from first '[' or '{'
  *  - Promise never hangs: error/close/timeout all call reject/resolve exactly once
+ *  - Dynamically uses 'python' on Windows, 'python3' on Unix, configurable via PYTHON_PATH
  */
 
 const { spawn }  = require('child_process');
 const path       = require('path');
 
-const TIMEOUT_MS = 90_000;   // 90 seconds — enough for BGE cold-start on CPU
+const TIMEOUT_MS = 600_000;   // 600 seconds (10 min) for heavy batch inference on CPU
 
 async function callPythonMatchingEngine(materialsData) {
   return new Promise((resolve, reject) => {
     let settled = false;
+    let child = null;
 
     const settle = (fn, value) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      if (child && child.exitCode === null && !child.killed) {
+        try { child.kill('SIGKILL'); } catch (e) {}
+      }
       fn(value);
     };
 
     // ── Spawn ──────────────────────────────────────────────────────────────
-    const pythonBin  = process.env.PYTHON_PATH || 'python3';
+    const pythonBin = process.env.PYTHON_PATH || (process.platform === 'win32' ? 'python' : 'python3');
     const scriptPath = path.join(__dirname, '../python/matching_engine.py');
 
-    const child = spawn(pythonBin, [scriptPath], {
-      env: { ...process.env, PYTHONUNBUFFERED: '1' },   // ensure stdout flushed immediately
-    });
+    try {
+      child = spawn(pythonBin, [scriptPath], {
+        env: { ...process.env, PYTHONUNBUFFERED: '1' },   // ensure stdout flushed immediately
+      });
+    } catch (spawnErr) {
+      return settle(reject, new Error(`Failed to spawn Python process: ${spawnErr.message}`));
+    }
 
     let stdout = '';
     let stderr = '';
@@ -42,8 +51,14 @@ async function callPythonMatchingEngine(materialsData) {
     // ── Hard timeout ───────────────────────────────────────────────────────
     const timer = setTimeout(() => {
       console.error(`[PythonBridge] Timeout after ${TIMEOUT_MS / 1000}s — killing process`);
-      child.kill('SIGTERM');
-      setTimeout(() => { try { child.kill('SIGKILL'); } catch (_) {} }, 3000);
+      if (child && !child.killed) {
+        child.kill('SIGTERM');
+        setTimeout(() => {
+          if (child && !child.killed) {
+            try { child.kill('SIGKILL'); } catch (_) {}
+          }
+        }, 3000);
+      }
       settle(reject, new Error(`Python matching engine timed out after ${TIMEOUT_MS / 1000}s`));
     }, TIMEOUT_MS);
 
@@ -73,15 +88,11 @@ async function callPythonMatchingEngine(materialsData) {
         return;
       }
 
-      // Parse the first JSON array found in stdout
-      // (Python may emit INFO lines before the JSON if logging goes to stdout)
-      const lines = stdout.split('\n');
-      const jsonLine = lines.find((l) => {
-        const trimmed = l.trim();
-        return trimmed.startsWith('[') || trimmed.startsWith('{');
-      });
+      // Robust JSON extraction
+      // Find the first occurrence of '[' or '{' to ignore any initial Python info logs in stdout
+      const firstBracket = stdout.search(/[{[]/);
 
-      if (!jsonLine) {
+      if (firstBracket === -1) {
         settle(
           reject,
           new Error(
@@ -92,13 +103,15 @@ async function callPythonMatchingEngine(materialsData) {
         return;
       }
 
+      const jsonStr = stdout.slice(firstBracket);
+
       try {
-        const matches = JSON.parse(jsonLine.trim());
+        const matches = JSON.parse(jsonStr.trim());
         settle(resolve, Array.isArray(matches) ? matches : []);
       } catch (parseErr) {
         settle(
           reject,
-          new Error(`Failed to parse Python JSON: ${parseErr.message}\nLine: ${jsonLine.slice(0, 200)}`)
+          new Error(`Failed to parse Python JSON: ${parseErr.message}\nOutput snippet: ${jsonStr.slice(0, 200)}`)
         );
       }
     });
