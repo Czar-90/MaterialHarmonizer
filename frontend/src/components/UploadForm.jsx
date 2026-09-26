@@ -1,20 +1,30 @@
-import React, { useState, useCallback, useRef } from 'react';
+import React, { useState, useCallback, useRef, useEffect } from 'react';
 import { useMutation } from 'react-query';
 import toast from 'react-hot-toast';
 import axios from 'axios';
-import { Upload, FileText, CheckCircle, Loader, Zap, Database, GitMerge, XCircle } from 'lucide-react';
+import { Upload, FileText, CheckCircle, Loader, Zap, Database, GitMerge, XCircle, Activity } from 'lucide-react';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
 
-// Matching can take up to 90 s on CPU (BGE model cold-start).
-// We give 100 s so the frontend doesn't time out before the backend does.
-const MATCH_TIMEOUT_MS = 100_000;
+// Polling interval for async job status
+const POLL_INTERVAL_MS = 1_000;
 
 export default function UploadForm({ onSuccess }) {
   const [isDragging, setIsDragging] = useState(false);
   const [file, setFile]             = useState(null);
   const [phase, setPhase]           = useState('idle');   // idle | uploading | matching | done | error
-  const cancelRef                   = useRef(false);       // set true when user manually cancels
+  const [progress, setProgress]     = useState(0);
+  const [stage, setStage]           = useState('');
+  const [detail, setDetail]         = useState('');
+  const cancelRef                   = useRef(false);
+  const pollRef                     = useRef(null);       // interval handle for cleanup
+
+  // Cleanup polling on unmount
+  useEffect(() => {
+    return () => {
+      if (pollRef.current) clearInterval(pollRef.current);
+    };
+  }, []);
 
   const uploadMutation = useMutation(
     async (formData) => {
@@ -27,7 +37,9 @@ export default function UploadForm({ onSuccess }) {
       onSuccess: (data) => {
         toast.success(`${data.count} materials uploaded`);
         setPhase('matching');
-        matchMutation.mutate(data.materials);
+        setProgress(0);
+        setStage('Submitting job…');
+        startAsyncMatching(data.materials);
       },
       onError: (err) => {
         toast.error('Upload failed: ' + (err.response?.data?.error || err.message));
@@ -36,45 +48,129 @@ export default function UploadForm({ onSuccess }) {
     }
   );
 
-  const matchMutation = useMutation(
-    async (materials) => {
-      const res = await axios.post(
+  // ── Async matching with job polling ──
+  const startAsyncMatching = async (materials) => {
+    try {
+      // Submit job asynchronously
+      const { data } = await axios.post(
+        `${API_URL}/api/match-materials`,
+        { materials, async: true },
+        { timeout: 15_000 }
+      );
+
+      if (!data.success || !data.job_id) {
+        throw new Error(data.error || 'Failed to submit matching job');
+      }
+
+      const jobId = data.job_id;
+      setStage('Job submitted — waiting for engine…');
+      setDetail(`Processing ${data.total_rows} materials`);
+
+      // Poll for status
+      pollRef.current = setInterval(async () => {
+        if (cancelRef.current) {
+          clearInterval(pollRef.current);
+          return;
+        }
+
+        try {
+          const { data: status } = await axios.get(
+            `${API_URL}/api/match-materials/jobs/${jobId}`,
+            { timeout: 10_000 }
+          );
+
+          if (status.status === 'complete') {
+            clearInterval(pollRef.current);
+            pollRef.current = null;
+
+            if (cancelRef.current) return;
+
+            setProgress(100);
+            setStage('Complete');
+            setDetail(`${status.matchCount} matches found`);
+            toast.success(`Found ${status.matchCount} potential matches`);
+            setPhase('done');
+
+            axios.get(`${API_URL}/api/materials`).then(r => {
+              onSuccess(r.data.materials, status.matches);
+            }).catch(() => {
+              onSuccess([], status.matches);
+            });
+          } else if (status.status === 'failed') {
+            clearInterval(pollRef.current);
+            pollRef.current = null;
+
+            if (cancelRef.current) return;
+
+            toast.error('Matching failed: ' + (status.error || 'Unknown error'));
+            setPhase('error');
+          } else {
+            // Processing — update progress
+            setProgress(status.progress || 0);
+            setStage(status.stage || 'Processing…');
+            setDetail(status.detail || '');
+          }
+        } catch (pollErr) {
+          // Don't fail on transient poll errors
+          console.warn('[Poll] Error:', pollErr.message);
+        }
+      }, POLL_INTERVAL_MS);
+
+    } catch (err) {
+      // If async submission fails, fall back to sync mode
+      console.warn('[Matching] Async failed, trying sync:', err.message);
+      fallbackSyncMatching(materials);
+    }
+  };
+
+  // ── Sync fallback (for when FastAPI service isn't running) ──
+  const fallbackSyncMatching = async (materials) => {
+    setStage('Running in sync mode (slower)…');
+    setDetail('FastAPI service not available — using legacy bridge');
+    setProgress(10);
+
+    try {
+      const { data } = await axios.post(
         `${API_URL}/api/match-materials`,
         { materials },
-        { timeout: MATCH_TIMEOUT_MS }          // explicit frontend timeout
+        { timeout: 600_000 }
       );
-      return res.data;
-    },
-    {
-      onSuccess: (data) => {
-        if (cancelRef.current) return;         // user cancelled — ignore stale response
-        toast.success(`Found ${data.matchCount} potential matches`);
-        setPhase('done');
-        axios.get(`${API_URL}/api/materials`).then(r => {
-          onSuccess(r.data.materials, data.matches);
-        }).catch(() => {
-          onSuccess([], data.matches);
-        });
-      },
-      onError: (err) => {
-        if (cancelRef.current) return;         // user cancelled — ignore error
-        const isTimeout = err.code === 'ECONNABORTED' || err.message?.includes('timeout');
-        toast.error(
-          isTimeout
-            ? 'Matching timed out. The AI engine may still be loading — try again in 30 s.'
-            : 'Matching failed: ' + (err.response?.data?.error || err.message)
-        );
-        setPhase('error');
-      }
+
+      if (cancelRef.current) return;
+
+      toast.success(`Found ${data.matchCount} potential matches`);
+      setPhase('done');
+      setProgress(100);
+
+      axios.get(`${API_URL}/api/materials`).then(r => {
+        onSuccess(r.data.materials, data.matches);
+      }).catch(() => {
+        onSuccess([], data.matches);
+      });
+    } catch (err) {
+      if (cancelRef.current) return;
+      const isTimeout = err.code === 'ECONNABORTED' || err.message?.includes('timeout');
+      toast.error(
+        isTimeout
+          ? 'Matching timed out. Try starting the FastAPI service for faster processing.'
+          : 'Matching failed: ' + (err.response?.data?.error || err.message)
+      );
+      setPhase('error');
     }
-  );
+  };
 
   const handleCancel = () => {
     cancelRef.current = true;
+    if (pollRef.current) {
+      clearInterval(pollRef.current);
+      pollRef.current = null;
+    }
     setPhase('idle');
     setFile(null);
+    setProgress(0);
+    setStage('');
+    setDetail('');
     toast('Cancelled — you can upload a new file.', { icon: '↩' });
-    // Reset for next use
     setTimeout(() => { cancelRef.current = false; }, 500);
   };
 
@@ -223,7 +319,7 @@ export default function UploadForm({ onSuccess }) {
         </button>
       )}
 
-      {/* Progress */}
+      {/* Progress — with real percentage and stage info */}
       {isLoading && (
         <div className="mt-6 space-y-3">
           <PhaseRow
@@ -234,21 +330,45 @@ export default function UploadForm({ onSuccess }) {
           />
           <PhaseRow
             icon={<GitMerge className="w-4 h-4" />}
-            label="Running 4-layer AI matching engine… (may take ~30 s on first run)"
+            label={stage || 'Running 4-layer AI matching engine…'}
+            sublabel={detail}
             active={phase === 'matching'}
             done={phase === 'done'}
           />
-          {/* Progress bar */}
-          <div
-            className="h-1 rounded-full overflow-hidden"
-            style={{ background: 'var(--color-graphite)' }}
-          >
-            <div
-              className="h-full rounded-full progress-indeterminate w-1/3"
-              style={{ background: 'linear-gradient(90deg, var(--color-prism-cyan), var(--color-copper))' }}
-            />
-          </div>
-          {/* Cancel escape hatch — shows after 8 s so user isn't immediately distracted */}
+
+          {/* Real progress bar */}
+          {phase === 'matching' && (
+            <div className="space-y-1.5">
+              <div className="flex justify-between items-center">
+                <span className="text-ash" style={{ fontSize: 12 }}>
+                  {stage || 'Processing…'}
+                </span>
+                <span
+                  className="font-mono font-medium"
+                  style={{ fontSize: 13, color: 'var(--color-prism-cyan)' }}
+                >
+                  {progress}%
+                </span>
+              </div>
+              <div
+                className="h-1.5 rounded-full overflow-hidden"
+                style={{ background: 'var(--color-graphite)' }}
+              >
+                <div
+                  className="h-full rounded-full transition-all duration-500 ease-out"
+                  style={{
+                    width: `${Math.max(progress, 2)}%`,
+                    background: 'linear-gradient(90deg, var(--color-prism-cyan), var(--color-copper))',
+                  }}
+                />
+              </div>
+              {detail && (
+                <p className="text-ash" style={{ fontSize: 11 }}>{detail}</p>
+              )}
+            </div>
+          )}
+
+          {/* Cancel escape hatch */}
           {phase === 'matching' && (
             <button
               onClick={handleCancel}
@@ -262,7 +382,7 @@ export default function UploadForm({ onSuccess }) {
         </div>
       )}
 
-      {/* Error state — shows a retry button instead of leaving user stuck */}
+      {/* Error state — shows a retry button */}
       {phase === 'error' && (
         <div
           className="mt-6 p-4 rounded-xl flex items-start gap-3"
@@ -272,8 +392,8 @@ export default function UploadForm({ onSuccess }) {
           <div className="flex-1">
             <p className="text-bone font-medium" style={{ fontSize: 14 }}>Matching engine failed</p>
             <p className="text-ash mt-1" style={{ fontSize: 13 }}>
-              The backend returned an error. Check that the Node server is running on port 5000
-              and Python dependencies are installed.
+              Check that the Node server is running on port 5000
+              and the matching service is running on port 8100.
             </p>
           </div>
           <button
@@ -289,7 +409,7 @@ export default function UploadForm({ onSuccess }) {
   );
 }
 
-function PhaseRow({ icon, label, active, done }) {
+function PhaseRow({ icon, label, sublabel, active, done }) {
   return (
     <div
       className="flex items-center gap-3 p-3 rounded-lg transition-all"
@@ -309,15 +429,20 @@ function PhaseRow({ icon, label, active, done }) {
         className={active ? 'animate-spin' : ''}>
         {done ? <CheckCircle className="w-4 h-4" /> : active ? <Loader className="w-4 h-4" /> : icon}
       </span>
-      <span
-        className="font-medium"
-        style={{
-          fontSize: 14,
-          color: active ? 'var(--color-silver)' : done ? '#4ade80' : 'var(--color-ash)',
-        }}
-      >
-        {label}
-      </span>
+      <div className="flex-1">
+        <span
+          className="font-medium"
+          style={{
+            fontSize: 14,
+            color: active ? 'var(--color-silver)' : done ? '#4ade80' : 'var(--color-ash)',
+          }}
+        >
+          {label}
+        </span>
+        {sublabel && active && (
+          <p className="text-ash mt-0.5" style={{ fontSize: 12 }}>{sublabel}</p>
+        )}
+      </div>
     </div>
   );
 }

@@ -1,6 +1,9 @@
 import React, { useState } from 'react';
 import { QueryClient, QueryClientProvider } from 'react-query';
 import { Toaster } from 'react-hot-toast';
+import axios from 'axios';
+
+const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
 
 /* Landing page (from Take-frontend) */
 import LandingPage from './LandingPage';
@@ -34,12 +37,18 @@ function AppShell() {
   const [view, setView]           = useState('landing');
   const [activeTab, setTab]       = useState('dashboard');
   const [materials, setMaterials] = useState([]);
-  const [matches,   setMatches]   = useState([]);
+  const [matchData, setMatchData] = useState({ clusters: [], singletons: [] });
 
-  const handleUploadSuccess = (uploadedMaterials, foundMatches) => {
+  const handleUploadSuccess = (uploadedMaterials) => {
     setMaterials(uploadedMaterials);
-    setMatches(foundMatches || []);
-    // After upload, jump to AI Resolution automatically
+    // Fetch from API to get the new clusters/singletons schema
+    axios.get(`${API_URL}/api/matches?limit=500`)
+      .then(r => setMatchData({
+        clusters: r.data.clusters || [],
+        singletons: r.data.singletons || []
+      }))
+      .catch(() => setMatchData({ clusters: [], singletons: [] }));
+    
     setTab('resolution');
   };
 
@@ -54,8 +63,8 @@ function AppShell() {
     catalog:    'Master Catalog',
   }[activeTab];
 
-  // Badge count for AI Resolution
-  const pendingCount = matches.filter(m => !m.status || m.status === 'pending').length;
+  // Badge count for AI Resolution (number of clusters needing review)
+  const pendingCount = matchData.clusters.filter(c => c.status === 'human_review').length;
 
   return (
     <div className="app-container">
@@ -140,21 +149,21 @@ function AppShell() {
         {/* Content */}
         <div className="content-area">
           {activeTab === 'dashboard' && (
-            <AppDashboard materials={materials} matches={matches} />
+            <AppDashboard materials={materials} matchData={matchData} />
           )}
           {activeTab === 'upload' && (
             <UploadForm onSuccess={handleUploadSuccess} />
           )}
           {activeTab === 'resolution' && (
             <AppAIResolution
-              matches={matches}
+              matchData={matchData}
               materials={materials}
-              onUpdate={setMatches}
+              onUpdate={setMatchData}
               onGoToUpload={() => setTab('upload')}
             />
           )}
           {activeTab === 'catalog' && (
-            <AppMasterCatalog materials={materials} matches={matches} />
+            <AppMasterCatalog materials={materials} matchData={matchData} />
           )}
         </div>
       </main>

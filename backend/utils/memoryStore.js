@@ -5,6 +5,8 @@
 const memoryStore = {
   materials: [],
   matches: [],
+  clusters: [],
+  singletons: [],
   auditLog: [],
   nextId: 1,
   nextMatchId: 1

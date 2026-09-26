@@ -97,14 +97,17 @@ function StatCards({ totalMaterials, totalMatches, autoMerge, humanReview, appro
   );
 }
 
-export default function AppDashboard({ materials, matches }) {
-  const hasData = materials.length > 0 || matches.length > 0;
+export default function AppDashboard({ materials, matchData }) {
+  const clusters = matchData?.clusters || [];
+  const singletons = matchData?.singletons || [];
+  
+  const hasData = materials.length > 0 || clusters.length > 0 || singletons.length > 0;
 
   const totalMaterials    = materials.length;
-  const totalMatches      = matches.length;
-  const autoMerge         = matches.filter(m => (m.match_score ?? 0) >= 0.90).length;
-  const humanReview       = matches.filter(m => { const s = m.match_score ?? 0; return s >= 0.75 && s < 0.90; }).length;
-  const approved          = matches.filter(m => m.status === 'approved').length;
+  const totalMatches      = clusters.length;
+  const autoMerge         = clusters.filter(c => c.status === 'auto_merged').length;
+  const humanReview       = clusters.filter(c => c.status === 'human_review').length;
+  const approved          = clusters.filter(c => c.status === 'approved').length;
   const potentialSavings  = autoMerge * 15000 + humanReview * 5000;
 
   // CPSE breakdown
@@ -114,16 +117,20 @@ export default function AppDashboard({ materials, matches }) {
 
   // Layer breakdown
   const layerData = hasData ? Object.entries(
-    matches.reduce((acc, m) => { const l = m.match_layer || m.layer || 'fuzzy'; acc[l] = (acc[l] || 0) + 1; return acc; }, {})
+    clusters.reduce((acc, c) => { 
+      const l = c.weakest_pair?.reason?.split(' ')[0] || 'AI Engine';
+      acc[l] = (acc[l] || 0) + 1; 
+      return acc; 
+    }, {})
   ).map(([name, value]) => ({ name: name.charAt(0).toUpperCase() + name.slice(1), value })) : [];
 
   // Confidence bins
   const confBins = [
-    { range: '50–64%', count: matches.filter(m => { const s = m.match_score ?? 0; return s >= 0.50 && s < 0.65; }).length },
-    { range: '65–74%', count: matches.filter(m => { const s = m.match_score ?? 0; return s >= 0.65 && s < 0.75; }).length },
-    { range: '75–84%', count: matches.filter(m => { const s = m.match_score ?? 0; return s >= 0.75 && s < 0.85; }).length },
-    { range: '85–89%', count: matches.filter(m => { const s = m.match_score ?? 0; return s >= 0.85 && s < 0.90; }).length },
-    { range: '90–100%', count: matches.filter(m => (m.match_score ?? 0) >= 0.90).length },
+    { range: 'Unmatched', count: singletons.length },
+    { range: '70–74%', count: clusters.filter(c => c.min_internal_score >= 0.70 && c.min_internal_score < 0.75).length },
+    { range: '75–89%', count: clusters.filter(c => c.min_internal_score >= 0.75 && c.min_internal_score < 0.90).length },
+    { range: '90–94%', count: clusters.filter(c => c.min_internal_score >= 0.90 && c.min_internal_score < 0.95).length },
+    { range: '95–100%', count: clusters.filter(c => c.min_internal_score >= 0.95).length },
   ];
 
   // Activity area chart data
@@ -235,7 +242,7 @@ export default function AppDashboard({ materials, matches }) {
 
         <div className="glass-panel">
           <h3 style={{ fontSize: '0.9375rem', fontWeight: 600, marginBottom: 16, color: 'var(--text-primary)' }}>Confidence Score Distribution</h3>
-          {matches.length > 0 ? (
+          {hasData ? (
             <ResponsiveContainer width="100%" height={200}>
               <BarChart data={confBins} margin={{ top: 0, right: 8, left: -20, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="var(--border-color)" />

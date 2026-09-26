@@ -118,7 +118,7 @@ export default function ValidationDashboard({ matches, onUpdate }) {
         <div className="space-y-4">
           {pending.map((match, idx) => {
             const score = match.match_score ?? 0;
-            const scoreColor = score >= 0.85 ? '#4ade80' : score >= 0.75 ? '#facc15' : 'var(--color-copper)';
+            const scoreColor = score >= 0.85 ? '#4ade80' : score >= 0.70 ? '#facc15' : 'var(--color-copper)';
             return (
               <div
                 key={match.id || idx}

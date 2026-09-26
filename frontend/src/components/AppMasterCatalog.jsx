@@ -1,25 +1,32 @@
 import React, { useState } from 'react';
 import { Database, Search, Download, Filter } from 'lucide-react';
 
-export default function AppMasterCatalog({ materials, matches }) {
+export default function AppMasterCatalog({ materials, matchData }) {
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(0);
   const PER_PAGE = 10;
+  
+  const clusters = matchData?.clusters || [];
+  const singletons = matchData?.singletons || [];
 
   // Build catalog rows from real materials
   const catalogRows = materials.map(mat => {
-    const matMatches = matches.filter(m =>
-      m.material1_id === mat.id || m.material2_id === mat.id ||
-      m.code1 === mat.original_code || m.code2 === mat.original_code
+    const code = mat.original_code || mat.Material_Code || '—';
+    const matId = mat.id || code;
+    
+    const matClusters = clusters.filter(c => 
+      c.members.some(m => String(m.material_id) === String(matId) || String(m.code) === String(code))
     );
-    const approved = matMatches.filter(m => m.status === 'approved').length;
-    const status = approved > 0 ? 'Standardized' : matMatches.length > 0 ? 'Pending Review' : 'Uploaded';
+    
+    const approved = matClusters.filter(c => c.status === 'approved').length;
+    const status = approved > 0 ? 'Standardized' : matClusters.length > 0 ? 'Pending Review' : 'Uploaded';
+    
     return {
-      code: mat.original_code || mat.Material_Code || '—',
+      code,
       desc: mat.description || mat.Description || '—',
       cpse: mat.cpse || mat.CPSE || '—',
       uom:  mat.uom  || mat.UOM  || '—',
-      matches: matMatches.length,
+      matches: matClusters.length > 0 ? matClusters.reduce((sum, c) => sum + c.member_count - 1, 0) : 0,
       status,
     };
   });

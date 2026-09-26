@@ -21,7 +21,7 @@ const CUSTOM_TOOLTIP_STYLE = {
 export default function AnalyticsDashboard({ materials, matches }) {
   const totalMaterials   = materials.length;
   const autoMerge        = matches.filter(m => (m.match_score ?? 0) >= 0.90).length;
-  const humanReview      = matches.filter(m => (m.match_score ?? 0) >= 0.75 && (m.match_score ?? 0) < 0.90).length;
+  const humanReview      = matches.filter(m => (m.match_score ?? 0) >= 0.70 && (m.match_score ?? 0) < 0.90).length;
   const approved         = matches.filter(m => m.status === 'approved').length;
   const potentialSavings = (autoMerge * 15000) + (humanReview * 5000);
 

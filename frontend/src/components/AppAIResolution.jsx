@@ -1,280 +1,319 @@
 import React, { useState } from 'react';
-import { Cpu, CheckCircle2, XCircle, AlertCircle, ArrowRight, GitMerge, Upload } from 'lucide-react';
+import { Cpu, CheckCircle2, XCircle, AlertCircle, Layers, Link2Off, ChevronDown, ChevronRight, X, Download } from 'lucide-react';
 import axios from 'axios';
 import toast from 'react-hot-toast';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
 
-/* ── NMC Code Generator ───────────────────────────────────────────────────────
-   Generates a standardized National Material Code from two material records.
-   Format: NMC-[CATEGORY_PREFIX]-[SPEC_HASH]-[SEQ]
-   Example: NMC-BRG-6204Z-001, NMC-VLV-GT04-001
-*/
-function generateNMCCode(m1, m2, index) {
-  const desc1 = (m1.material1_desc || m1.desc1 || '').toUpperCase();
-  const desc2 = (m2 && m2.material2_desc) || '';
-  const specs1 = (m1.material1_specs || m1.specs1 || '').toUpperCase();
-  const code1  = (m1.material1_code || m1.code1 || '').toUpperCase();
-
-  // Category prefix map
-  const CATEGORY_PREFIXES = {
-    'BEARING':   'BRG', 'ROLLER':   'BRG', 'BALL BEARING': 'BRG', 'THRUST': 'BRG',
-    'VALVE':     'VLV', 'GATE':     'VLV', 'BALL VALVE':   'VLV',
-    'BOLT':      'BLT', 'SCREW':    'BLT', 'STUD':         'BLT', 'FASTENER': 'BLT',
-    'NUT':       'NUT', 'LOCKNUT':  'NUT',
-    'WASHER':    'WSH',
-    'PIPE':      'PIP', 'TUBE':     'PIP', 'TUBING':       'PIP', 'HOSE':    'HOS',
-    'PLATE':     'PLT', 'SHEET':    'PLT', 'STRIP':        'PLT',
-    'MOTOR':     'MTR', 'PUMP':     'PMP', 'COMPRESSOR':   'CMP',
-    'SEAL':      'SLG', 'GASKET':   'GSK', 'O-RING':       'ORG',
-    'FILTER':    'FLT', 'STRAINER': 'FLT',
-    'CABLE':     'CAB', 'WIRE':     'WIR',
-    'SWITCH':    'SWT', 'RELAY':    'RLY', 'CONTACTOR':    'CON',
-    'OIL':       'OIL', 'GREASE':  'GRS', 'LUBRICANT':    'LUB',
-    'COUPLING':  'CPL', 'FLANGE':  'FLG', 'ELBOW':        'ELB',
-  };
-
-  // Find category prefix
-  let prefix = 'MAT';
-  for (const [keyword, code] of Object.entries(CATEGORY_PREFIXES)) {
-    if (desc1.includes(keyword)) {
-      prefix = code;
-      break;
-    }
-  }
-
-  // Extract meaningful spec part from code or description
-  // e.g. "6204-Z" from "BEARING, BALL, 6204-Z" or code "MAT-8921"
-  const specPart = extractSpecPart(code1, desc1, specs1);
-
-  // Sequence number (padded)
-  const seq = String(index + 1).padStart(3, '0');
-
-  return `NMC-${prefix}-${specPart}-${seq}`;
-}
-
-function extractSpecPart(code, desc, specs) {
-  // Try to get the most meaningful short code from material code
-  // e.g. "MAT-8921" → "8921", "BRG-6204Z" → "6204Z"
-  const codeClean = code.replace(/^[A-Z]+-/, '').replace(/[^A-Z0-9]/g, '').slice(0, 8);
-  if (codeClean.length >= 3) return codeClean;
-
-  // Try to extract alphanumeric token from description
-  // e.g. "Bearing, Ball, 6204-2Z" → "62042Z"
-  const tokenMatch = (desc + ' ' + specs).match(/\b([A-Z0-9]{3,10})\b/g);
-  if (tokenMatch) {
-    const tokens = tokenMatch.filter(t => /\d/.test(t)); // prefer tokens with numbers
-    if (tokens.length > 0) return tokens[0].replace(/[^A-Z0-9]/g, '').slice(0, 8);
-    return tokenMatch[0].replace(/[^A-Z0-9]/g, '').slice(0, 8);
-  }
-
-  // Last resort: hash first few chars of desc
-  return desc.replace(/[^A-Z0-9]/g, '').slice(0, 8) || 'UNIQ';
-}
-
-function generateStandardizedDesc(m) {
-  const desc1 = m.material1_desc || m.desc1 || '';
-  const desc2 = m.material2_desc || m.desc2 || '';
-  if (!desc2 || desc1.toLowerCase() === desc2.toLowerCase()) return desc1;
-  // Return the longer/more specific description
-  return desc1.length >= desc2.length ? desc1 : desc2;
-}
-
-/* ── Component ──────────────────────────────────────────────────────────────── */
-export default function AppAIResolution({ matches, materials, onUpdate, onGoToUpload }) {
-  const [localMatches, setLocalMatches] = useState(matches);
+export default function AppAIResolution({ matchData, materials, onUpdate, onGoToUpload }) {
+  const [activeTab, setActiveTab] = useState('human_review');
   const [loading, setLoading] = useState({});
+  const [expandedCards, setExpandedCards] = useState({});
 
-  React.useEffect(() => { setLocalMatches(matches); }, [matches]);
+  const clusters = matchData?.clusters || [];
+  const singletons = matchData?.singletons || [];
 
-  const handleAction = async (matchId, action) => {
-    setLoading(l => ({ ...l, [matchId]: true }));
+  const autoMerged = clusters.filter(c => c.status === 'auto_merged');
+  const humanReview = clusters.filter(c => c.status === 'human_review');
+  const approved = clusters.filter(c => c.status === 'approved');
+  const rejected = clusters.filter(c => c.status === 'rejected');
+
+  const handleAction = async (clusterId, action, materialId = null, notes = '') => {
+    const key = materialId ? `${clusterId}-${materialId}` : clusterId;
+    setLoading(l => ({ ...l, [key]: true }));
     try {
-      await axios.post(`${API_URL}/api/validate-match`, { matchId, action });
-      const statusMap = { approve: 'approved', reject: 'rejected', flag: 'flagged' };
-      const updated = localMatches.map(m =>
-        m.id === matchId ? { ...m, status: statusMap[action] } : m
-      );
-      setLocalMatches(updated);
-      onUpdate?.(updated);
-      toast.success(`Match ${action}d successfully`);
+      const res = await axios.post(`${API_URL}/api/validate-match`, { 
+        clusterId, 
+        action,
+        materialId,
+        notes
+      });
+      
+      const newClusters = [...clusters];
+      
+      if (action === 'eject_member' || action === 'reject_cluster') {
+        const cIdx = newClusters.findIndex(c => c.cluster_id === clusterId);
+        if (cIdx !== -1) {
+          // Both actions require full state sync from API to be perfectly clean
+          // (because we need the newly moved singletons, and recomputed stats from backend)
+          const fresh = await axios.get(`${API_URL}/api/matches?limit=500`);
+          onUpdate({
+            clusters: fresh.data.clusters || [],
+            singletons: fresh.data.singletons || []
+          });
+          toast.success(res.data.message || `Action successful`);
+          setLoading(l => ({ ...l, [key]: false }));
+          return;
+        }
+      } else if (action === 'approve_cluster') {
+        // Just patch the status locally
+        const fresh = await axios.get(`${API_URL}/api/matches?limit=500`);
+        onUpdate({
+          clusters: fresh.data.clusters || [],
+          singletons: fresh.data.singletons || []
+        });
+        toast.success('Cluster Approved');
+      }
+
     } catch (err) {
       toast.error('Action failed: ' + (err.response?.data?.error || err.message));
     } finally {
-      setLoading(l => ({ ...l, [matchId]: false }));
+      setLoading(l => ({ ...l, [key]: false }));
     }
   };
 
-  // ALL matches shown — no auto-approval, user decides everything
-  const pending  = localMatches.filter(m => !m.status || m.status === 'pending');
-  const resolved = localMatches.filter(m => m.status && m.status !== 'pending');
+  const handleExport = async (format) => {
+    try {
+      const res = await axios.get(`${API_URL}/api/export-mapping?format=${format}`, { responseType: 'blob' });
+      const url = window.URL.createObjectURL(new Blob([res.data]));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `material_clusters.${format}`;
+      a.click();
+      window.URL.revokeObjectURL(url);
+    } catch (err) {
+      toast.error('Export failed');
+    }
+  };
 
-  if (localMatches.length === 0) {
+  const toggleExpand = (id) => {
+    setExpandedCards(prev => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  if (clusters.length === 0 && singletons.length === 0) {
     return (
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: 360, gap: 16 }}>
         <Cpu size={48} color="var(--text-tertiary)" />
         <h3 style={{ fontSize: '1.125rem', fontWeight: 600, color: 'var(--text-primary)' }}>No Matches Yet</h3>
-        <p style={{ color: 'var(--text-secondary)', textAlign: 'center', maxWidth: 360 }}>
-          Upload a CSV file first, then run the matching engine to see AI-recommended material mappings here.
-        </p>
-        <button className="btn btn-primary" onClick={onGoToUpload} style={{ marginTop: 8 }}>
-          <Upload size={16} /> Go to Upload
-        </button>
+        <button className="btn btn-primary" onClick={onGoToUpload} style={{ marginTop: 8 }}>Go to Upload</button>
       </div>
     );
   }
 
+  // Choose which list to render based on tab
+  let displayList = [];
+  if (activeTab === 'human_review') displayList = humanReview;
+  else if (activeTab === 'auto_merged') displayList = autoMerged;
+  else if (activeTab === 'approved') displayList = approved;
+
   return (
     <div>
-      {/* Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 24 }}>
-        <div>
-          <h2 style={{ fontSize: '1.125rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 8, color: 'var(--text-primary)', marginBottom: 4 }}>
-            <Cpu size={20} color="var(--accent-primary)" />
-            AI Material Matching &amp; Resolution
-          </h2>
-          <p style={{ color: 'var(--text-secondary)', fontSize: '0.875rem' }}>
-            Review and approve AI-recommended material mappings across CPSEs.
-          </p>
+      {/* ── Stats Header ── */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 16, marginBottom: 24 }}>
+        <div className="glass-panel" style={{ padding: '16px' }}>
+          <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', textTransform: 'uppercase', fontWeight: 600 }}>Total Clusters</div>
+          <div style={{ fontSize: '1.5rem', fontWeight: 700, color: 'var(--text-primary)', marginTop: 4 }}>{clusters.length}</div>
         </div>
-        <div style={{ display: 'flex', gap: 10 }}>
-          <span className="badge badge-warning" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-            <AlertCircle size={12} /> {pending.length} Pending Review
-          </span>
-          <span className="badge badge-success" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-            <CheckCircle2 size={12} /> {resolved.length} Resolved
-          </span>
+        <div className="glass-panel" style={{ padding: '16px' }}>
+          <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', textTransform: 'uppercase', fontWeight: 600 }}>Auto-Merged (≥90%)</div>
+          <div style={{ fontSize: '1.5rem', fontWeight: 700, color: 'var(--success)', marginTop: 4 }}>{autoMerged.length}</div>
+        </div>
+        <div className="glass-panel" style={{ padding: '16px', border: '1px solid var(--warning)' }}>
+          <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', textTransform: 'uppercase', fontWeight: 600 }}>Human Review (70-89%)</div>
+          <div style={{ fontSize: '1.5rem', fontWeight: 700, color: 'var(--warning)', marginTop: 4 }}>{humanReview.length}</div>
+        </div>
+        <div className="glass-panel" style={{ padding: '16px' }}>
+          <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', textTransform: 'uppercase', fontWeight: 600 }}>Approved</div>
+          <div style={{ fontSize: '1.5rem', fontWeight: 700, color: 'var(--accent-primary)', marginTop: 4 }}>{approved.length}</div>
+        </div>
+        <div className="glass-panel" style={{ padding: '16px' }}>
+          <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', textTransform: 'uppercase', fontWeight: 600 }}>Unmatched</div>
+          <div style={{ fontSize: '1.5rem', fontWeight: 700, color: 'var(--text-tertiary)', marginTop: 4 }}>{singletons.length}</div>
         </div>
       </div>
 
-      {/* Match cards — ALL shown, user decides */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-        {localMatches.map((match, idx) => {
-          const score = Math.round((match.match_score ?? match.confidence ?? 0) * 100);
-          const isHigh = score >= 90;
-          const isDone = match.status && match.status !== 'pending';
-          const matchId = match.id ?? `match-${idx}`;
+      {/* ── Tabs & Export ── */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24, borderBottom: '1px solid var(--border-color)' }}>
+        <div style={{ display: 'flex', gap: 24 }}>
+          <div 
+            style={{ padding: '12px 0', borderBottom: activeTab === 'human_review' ? '2px solid var(--warning)' : '2px solid transparent', color: activeTab === 'human_review' ? 'var(--warning)' : 'var(--text-secondary)', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 8 }}
+            onClick={() => setActiveTab('human_review')}
+          >
+            <AlertCircle size={16} /> Human Review ({humanReview.length})
+          </div>
+          <div 
+            style={{ padding: '12px 0', borderBottom: activeTab === 'auto_merged' ? '2px solid var(--success)' : '2px solid transparent', color: activeTab === 'auto_merged' ? 'var(--success)' : 'var(--text-secondary)', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 8 }}
+            onClick={() => setActiveTab('auto_merged')}
+          >
+            <CheckCircle2 size={16} /> Auto-Merged ({autoMerged.length})
+          </div>
+          <div 
+            style={{ padding: '12px 0', borderBottom: activeTab === 'approved' ? '2px solid var(--accent-primary)' : '2px solid transparent', color: activeTab === 'approved' ? 'var(--text-primary)' : 'var(--text-secondary)', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 8 }}
+            onClick={() => setActiveTab('approved')}
+          >
+            <CheckCircle2 size={16} /> Approved ({approved.length})
+          </div>
+          <div 
+            style={{ padding: '12px 0', borderBottom: activeTab === 'singletons' ? '2px solid var(--text-tertiary)' : '2px solid transparent', color: activeTab === 'singletons' ? 'var(--text-primary)' : 'var(--text-secondary)', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 8 }}
+            onClick={() => setActiveTab('singletons')}
+          >
+            <Link2Off size={16} /> Unmatched ({singletons.length})
+          </div>
+        </div>
+        
+        <div style={{ display: 'flex', gap: 12, paddingBottom: 8 }}>
+          <button className="btn btn-outline" onClick={() => handleExport('csv')}><Download size={14}/> CSV</button>
+          <button className="btn btn-outline" onClick={() => handleExport('json')}><Download size={14}/> JSON</button>
+        </div>
+      </div>
 
-          // Generate NMC code
-          const nmcCode = generateNMCCode(match, match, idx);
-          const stdDesc = generateStandardizedDesc(match);
-          const layer   = match.match_layer || match.layer || match.match_reason?.split(' ')[0] || 'AI Engine';
+      {/* ── Content ── */}
+      {activeTab === 'singletons' ? (
+        <div className="glass-panel" style={{ padding: 0, overflow: 'hidden' }}>
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Code</th>
+                <th>Description</th>
+                <th>CPSE</th>
+                <th>Specs</th>
+                <th>Provenance</th>
+              </tr>
+            </thead>
+            <tbody>
+              {singletons.map((s, i) => (
+                <tr key={i}>
+                  <td style={{ fontFamily: 'monospace', color: 'var(--text-secondary)' }}>{s.code}</td>
+                  <td style={{ fontWeight: 500, color: 'var(--text-primary)' }}>{s.desc}</td>
+                  <td><span className="badge badge-primary">{s.cpse}</span></td>
+                  <td style={{ color: 'var(--text-tertiary)', fontSize: '0.8125rem' }}>{s.specs}</td>
+                  <td>
+                    {s.ejected_from_cluster ? (
+                      <span className="badge badge-warning" title={s.ejection_reason} style={{ cursor: 'help' }}>
+                        Ejected from {s.ejected_from_cluster}
+                      </span>
+                    ) : (
+                      <span className="badge" style={{ background: 'var(--bg-secondary)', color: 'var(--text-tertiary)' }}>No matches</span>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+          {displayList.map(cluster => {
+            const isAuto = cluster.status === 'auto_merged';
+            const isApproved = cluster.status === 'approved';
+            
+            // Auto-merged are collapsed by default, human-review expanded by default
+            const isExpanded = expandedCards[cluster.cluster_id] !== undefined ? expandedCards[cluster.cluster_id] : !isAuto;
+            
+            const scoreColor = cluster.min_internal_score >= 0.90 ? 'var(--success)' : 'var(--warning)';
+            const scoreBg = cluster.min_internal_score >= 0.90 ? 'var(--success-light)' : 'var(--warning-light)';
 
-          return (
-            <div
-              key={matchId}
-              className="glass-panel"
-              style={{ position: 'relative', overflow: 'visible' }}
-            >
-              {/* Confidence badge top-right */}
-              <div style={{
-                position: 'absolute', top: -1, right: 20,
-                padding: '4px 12px',
-                background: isHigh ? 'var(--success-light)' : score >= 75 ? 'var(--warning-light)' : '#FEF2F2',
-                color: isHigh ? 'var(--success)' : score >= 75 ? 'var(--warning)' : 'var(--danger)',
-                borderBottom: `1px solid var(--border-color)`,
-                borderLeft: `1px solid var(--border-color)`,
-                borderRight: `1px solid var(--border-color)`,
-                borderBottomLeftRadius: 8,
-                borderBottomRightRadius: 8,
-                fontSize: '0.75rem', fontWeight: 700,
-                display: 'flex', alignItems: 'center', gap: 5,
-              }}>
-                <Cpu size={12} /> Match Confidence: {score}%
-              </div>
-
-              {/* Resolved overlay */}
-              {isDone && (
-                <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(255,255,255,0.75)', zIndex: 2, borderRadius: 8 }}>
-                  <span className={`badge ${match.status === 'approved' ? 'badge-success' : 'badge-warning'}`} style={{ fontSize: '0.9rem', padding: '8px 20px' }}>
-                    {match.status.toUpperCase()}
-                  </span>
-                </div>
-              )}
-
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr auto 1fr', gap: 24, alignItems: 'center', marginTop: 20, opacity: isDone ? 0.55 : 1 }}>
-
-                {/* Source materials */}
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  {[
-                    {
-                      cpse: match.material1_cpse || match.cpse1 || 'CPSE A',
-                      code: match.material1_code || match.code1 || '—',
-                      desc: match.material1_desc || match.desc1 || '—',
-                    },
-                    {
-                      cpse: match.material2_cpse || match.cpse2 || 'CPSE B',
-                      code: match.material2_code || match.code2 || '—',
-                      desc: match.material2_desc || match.desc2 || '—',
-                    },
-                  ].map((src, i) => (
-                    <div key={i} style={{ padding: '14px 16px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: 8 }}>
-                      <span className="badge badge-primary" style={{ marginBottom: 6, display: 'inline-block' }}>{src.cpse}</span>
-                      <div style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)', marginBottom: 2, fontFamily: 'monospace' }}>{src.code}</div>
-                      <div style={{ fontWeight: 600, color: 'var(--text-primary)', fontSize: '0.9375rem' }}>{src.desc}</div>
-                    </div>
-                  ))}
-                </div>
-
-                {/* Arrows */}
-                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, color: 'var(--text-tertiary)' }}>
-                  <div style={{ width: 1, height: 30, background: 'var(--border-color)' }} />
-                  <GitMerge size={22} color="var(--accent-primary)" />
-                  <ArrowRight size={16} />
-                  <div style={{ width: 1, height: 30, background: 'var(--border-color)' }} />
-                </div>
-
-                {/* Recommended output box */}
-                <div style={{ padding: 20, background: 'white', border: '2px solid var(--accent-primary)', borderRadius: 8, boxShadow: '0 4px 16px rgba(37,99,235,0.08)' }}>
-                  <div style={{ color: 'var(--accent-primary)', fontSize: '0.68rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 8 }}>
-                    Recommended National Code
-                  </div>
-                  <div style={{ fontSize: '1.125rem', fontWeight: 800, color: 'var(--text-primary)', marginBottom: 12, fontFamily: 'monospace', letterSpacing: '-0.01em' }}>
-                    {nmcCode}
-                  </div>
-
-                  <div style={{ marginBottom: 8 }}>
-                    <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', fontWeight: 500, marginBottom: 2 }}>Standardized Description</div>
-                    <div style={{ fontWeight: 500, color: 'var(--text-primary)', fontSize: '0.875rem' }}>{stdDesc}</div>
-                  </div>
-
-                  <div style={{ marginBottom: 8 }}>
-                    <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', fontWeight: 500, marginBottom: 2 }}>Match Layer</div>
-                    <div style={{ fontSize: '0.8125rem', color: 'var(--text-primary)' }}>
-                      {match.match_reason || layer}
+            return (
+              <div key={cluster.cluster_id} className="glass-panel" style={{ padding: 0, overflow: 'hidden' }}>
+                {/* Card Header */}
+                <div 
+                  style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '16px 20px', background: 'var(--bg-secondary)', cursor: 'pointer', borderBottom: isExpanded ? '1px solid var(--border-color)' : 'none' }}
+                  onClick={() => toggleExpand(cluster.cluster_id)}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
+                    {isExpanded ? <ChevronDown size={18} color="var(--text-tertiary)" /> : <ChevronRight size={18} color="var(--text-tertiary)" />}
+                    <div>
+                      <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', fontWeight: 600, textTransform: 'uppercase' }}>{cluster.cluster_id} • {cluster.member_count} Members</div>
+                      <div style={{ fontSize: '1.125rem', fontWeight: 800, color: 'var(--text-primary)', fontFamily: 'monospace' }}>{cluster.recommended_nmc}</div>
                     </div>
                   </div>
-
-                  <div style={{ display: 'flex', gap: 10, marginTop: 16 }}>
-                    <button
-                      className="btn btn-primary"
-                      style={{ flex: 1, opacity: loading[matchId] ? 0.6 : 1 }}
-                      disabled={isDone || loading[matchId]}
-                      onClick={() => handleAction(matchId, 'approve')}
-                    >
-                      <CheckCircle2 size={15} /> Approve
-                    </button>
-                    <button
-                      className="btn btn-outline"
-                      style={{ opacity: loading[matchId] ? 0.6 : 1 }}
-                      disabled={isDone || loading[matchId]}
-                      onClick={() => handleAction(matchId, 'reject')}
-                    >
-                      <XCircle size={15} /> Reject
-                    </button>
+                  
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
+                    <div style={{ padding: '4px 12px', background: scoreBg, color: scoreColor, borderRadius: 20, fontSize: '0.8125rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 4 }}>
+                      <Layers size={14} /> Min Score: {(cluster.min_internal_score * 100).toFixed(1)}%
+                    </div>
                   </div>
                 </div>
+
+                {/* Card Body */}
+                {isExpanded && (
+                  <div style={{ padding: 20 }}>
+                    {/* Weakest Link Warning */}
+                    {cluster.status === 'human_review' && cluster.weakest_pair && (
+                      <div style={{ padding: 16, background: '#FEF9C3', border: '1px solid #FEF08A', borderRadius: 8, marginBottom: 20 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#A16207', fontWeight: 700, marginBottom: 8, fontSize: '0.875rem' }}>
+                          <AlertCircle size={16} /> Weakest Link Detected
+                        </div>
+                        <div style={{ fontSize: '0.8125rem', color: '#854D0E', marginBottom: 8 }}>
+                          Reason: <strong>{cluster.weakest_pair.reason}</strong>
+                        </div>
+                        <div style={{ display: 'flex', gap: 16 }}>
+                          {cluster.members.filter(m => String(m.material_id) === String(cluster.weakest_pair.material1_id) || String(m.material_id) === String(cluster.weakest_pair.material2_id)).map((m, i) => (
+                            <div key={i} style={{ flex: 1, background: 'rgba(255,255,255,0.6)', padding: '8px 12px', borderRadius: 6, border: '1px dashed #FDE047' }}>
+                              <div style={{ fontSize: '0.7rem', color: '#A16207', fontWeight: 700, fontFamily: 'monospace' }}>{m.code}</div>
+                              <div style={{ fontSize: '0.8125rem', color: '#713F12', fontWeight: 500 }}>{m.desc}</div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Member Table */}
+                    <table className="data-table" style={{ border: '1px solid var(--border-color)', borderRadius: 8 }}>
+                      <thead style={{ background: 'var(--bg-secondary)' }}>
+                        <tr>
+                          <th>Code</th>
+                          <th>Description</th>
+                          <th>CPSE</th>
+                          <th>Specs</th>
+                          {!isApproved && <th style={{ width: 80 }}>Action</th>}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {cluster.members.map((m, i) => (
+                          <tr key={i}>
+                            <td style={{ fontFamily: 'monospace', color: 'var(--text-primary)', fontWeight: 600 }}>{m.code}</td>
+                            <td style={{ color: 'var(--text-primary)' }}>{m.desc}</td>
+                            <td><span className="badge badge-primary">{m.cpse}</span></td>
+                            <td style={{ color: 'var(--text-tertiary)', fontSize: '0.8125rem' }}>{m.specs}</td>
+                            {!isApproved && (
+                              <td>
+                                <button 
+                                  onClick={() => handleAction(cluster.cluster_id, 'eject_member', m.material_id, 'Reviewer ejected')}
+                                  disabled={loading[`${cluster.cluster_id}-${m.material_id}`]}
+                                  className="btn btn-outline" 
+                                  style={{ padding: '4px 8px', fontSize: '0.75rem', borderColor: 'var(--danger)', color: 'var(--danger)' }}
+                                >
+                                  {loading[`${cluster.cluster_id}-${m.material_id}`] ? '...' : 'Eject'}
+                                </button>
+                              </td>
+                            )}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+
+                    {/* Action Bar */}
+                    {!isApproved && (
+                      <div style={{ display: 'flex', gap: 12, marginTop: 20, justifyContent: 'flex-end', borderTop: '1px solid var(--border-color)', paddingTop: 16 }}>
+                        <button 
+                          className="btn btn-outline"
+                          disabled={loading[cluster.cluster_id]}
+                          onClick={() => handleAction(cluster.cluster_id, 'reject_cluster', null, 'Reviewer rejected entirely')}
+                          style={{ borderColor: 'var(--danger)', color: 'var(--danger)' }}
+                        >
+                          <X size={16} /> Reject Cluster
+                        </button>
+                        <button 
+                          className="btn btn-primary"
+                          disabled={loading[cluster.cluster_id]}
+                          onClick={() => handleAction(cluster.cluster_id, 'approve_cluster')}
+                        >
+                          <CheckCircle2 size={16} /> Approve Cluster
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
+            );
+          })}
+          
+          {displayList.length === 0 && (
+            <div style={{ textAlign: 'center', padding: 48, color: 'var(--text-tertiary)' }}>
+              No clusters in this category.
             </div>
-          );
-        })}
-      </div>
-
-      {pending.length === 0 && localMatches.length > 0 && (
-        <div className="glass-panel" style={{ textAlign: 'center', padding: 48, marginTop: 20 }}>
-          <CheckCircle2 size={44} color="var(--success)" style={{ margin: '0 auto 12px' }} />
-          <h3 style={{ fontSize: '1.125rem', fontWeight: 600, marginBottom: 8, color: 'var(--text-primary)' }}>All Mappings Resolved</h3>
-          <p style={{ color: 'var(--text-secondary)' }}>All match candidates have been reviewed.</p>
+          )}
         </div>
       )}
     </div>
