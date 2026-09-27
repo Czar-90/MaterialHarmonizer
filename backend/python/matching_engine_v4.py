@@ -79,8 +79,16 @@ WORD_MAP = {
     "inch": "in", "inches": "in", "foot": "ft", "feet": "ft",
 }
 
+UNIT_TOKEN_PATTERN = (
+    r'millimeters?|millimetres?|centimeters?|centimetres?|kilometers?|kilometres?|'
+    r'inches?|inch|in|nb|feet|foot|ft|lbs?|pounds?|ounces?|oz|kilograms?|kg|'
+    r'grams?|gm|g|milligrams?|mg|mm|cm|km|m|mva|kva|va|mvar|kvar|var|mw|kw|'
+    r'hp|w|kpa|mpa|psi|bar|pa|kv|v|ka|ma|amps?|amperes?|a|mah|ah|ml|'
+    r'liters?|litres?|l|rpm|hz|sqmm|sq|phase|p'
+)
+
 UNIT_PATTERN = re.compile(
-    r'(?P<number>\d+(?:\.\d+)?)\s*(?P<unit>mm|cm|m|kv|v|a|ka|bar|pa|kg|g|kva|kvar|hp|rpm|hz|psi|mva|mw|nb|in|inch|kw|w|ma|ah|l|p|sq|phase)\b',
+    rf'(?P<number>\d+(?:\.\d+)?)\s*(?P<unit>{UNIT_TOKEN_PATTERN})\b',
     flags=re.IGNORECASE,
 )
 
@@ -320,18 +328,18 @@ class MaterialMatcherV4:
     - Union-find clustering with deterministic NMC codes
     """
 
-    _LENGTH   = {'mm': 0.001, 'cm': 0.01, 'm': 1.0, 'in': 0.0254, 'inch': 0.0254, 'ft': 0.3048, 'nb': 0.0254}
-    _MASS     = {'g': 0.001, 'gm': 0.001, 'kg': 1.0, 'lb': 0.453592, 'lbs': 0.453592, 'oz': 0.0283495}
-    _PRESSURE = {'bar': 1.0, 'psi': 0.0689476, 'pa': 0.00001, 'mpa': 10.0}
+    _LENGTH   = {'mm': 0.001, 'millimeter': 0.001, 'millimeters': 0.001, 'millimetre': 0.001, 'millimetres': 0.001, 'cm': 0.01, 'centimeter': 0.01, 'centimeters': 0.01, 'centimetre': 0.01, 'centimetres': 0.01, 'm': 1.0, 'meter': 1.0, 'meters': 1.0, 'metre': 1.0, 'metres': 1.0, 'km': 1000.0, 'kilometer': 1000.0, 'kilometers': 1000.0, 'kilometre': 1000.0, 'kilometres': 1000.0, 'in': 0.0254, 'inch': 0.0254, 'inches': 0.0254, 'ft': 0.3048, 'foot': 0.3048, 'feet': 0.3048, 'nb': 0.0254}
+    _MASS     = {'mg': 0.000001, 'milligram': 0.000001, 'milligrams': 0.000001, 'g': 0.001, 'gm': 0.001, 'gram': 0.001, 'grams': 0.001, 'kg': 1.0, 'kilogram': 1.0, 'kilograms': 1.0, 'lb': 0.453592, 'lbs': 0.453592, 'pound': 0.453592, 'pounds': 0.453592, 'oz': 0.0283495, 'ounce': 0.0283495, 'ounces': 0.0283495}
+    _PRESSURE = {'bar': 1.0, 'psi': 0.0689476, 'pa': 0.00001, 'kpa': 0.01, 'mpa': 10.0}
     _POWER = {'w': 1.0, 'kw': 1000.0, 'mw': 1000000.0, 'hp': 745.7}
     _APPARENT_POWER = {'va': 1.0, 'kva': 1000.0, 'mva': 1000000.0}
     _REACTIVE_POWER = {'var': 1.0, 'kvar': 1000.0, 'mvar': 1000000.0}
     _FREQUENCY = {'hz': 1.0}
     _SPEED = {'rpm': 1.0}
     _VOLTAGE = {'v': 1.0, 'kv': 1000.0}
-    _CURRENT = {'a': 1.0, 'ma': 0.001, 'ka': 1000.0}
+    _CURRENT = {'a': 1.0, 'amp': 1.0, 'amps': 1.0, 'ampere': 1.0, 'amperes': 1.0, 'ma': 0.001, 'ka': 1000.0}
     _CAPACITY = {'ah': 1.0, 'mah': 0.001}
-    _VOLUME = {'l': 1.0, 'ml': 0.001}
+    _VOLUME = {'l': 1.0, 'liter': 1.0, 'liters': 1.0, 'litre': 1.0, 'litres': 1.0, 'ml': 0.001}
     _POLES = {'p': 1.0}
     _AREA = {'sq': 1.0, 'sqmm': 1.0}
     _PHASE = {'phase': 1.0}
@@ -590,7 +598,13 @@ class MaterialMatcherV4:
                 cpse_list = [m.get('cpse', '') for m in self.materials]
                 for i in range(n):
                     count = 0
-                    for rank in range(idxs.shape[1]):
+                    # FAISS does not promise a stable order for equal scores.
+                    # Break ties by row index before applying the per-row cap.
+                    neighbor_order = sorted(
+                        range(idxs.shape[1]),
+                        key=lambda rank: (-float(sims[i, rank]), int(idxs[i, rank])),
+                    )
+                    for rank in neighbor_order:
                         j = int(idxs[i, rank])
                         if j == i or j < 0:
                             continue
@@ -637,7 +651,7 @@ class MaterialMatcherV4:
                 sorted_candidates = sorted(
                     ((j, shared) for j, shared in candidate_counts.items()
                      if shared >= self.config.min_shared_blocking_tokens),
-                    key=lambda x: x[1], reverse=True,
+                    key=lambda x: (-x[1], x[0]),
                 )[:max_per_mat]
 
                 for j, shared in sorted_candidates:
@@ -737,7 +751,7 @@ class MaterialMatcherV4:
                 results.append({'type': 'dimension', 'value': val, 'original': 'x'.join(d)})
                 seen.add(('dimension', val))
         
-        val_pat = r'(?:[a-z]*\s*[:=]?\s*)?(\d+\.?\d*)\s*(mm|cm|m|kg|g|gm|in|inch|ft|lb|oz|bar|psi|pa|mpa|v|kv|kva|kvar|hp|rpm|hz|mva|mw|nb|kw|w|ma|ka|a|ah|l|p|sq|phase)\b'
+        val_pat = rf'(\d+(?:\.\d+)?)\s*({UNIT_TOKEN_PATTERN})\b'
         for value, unit in re.findall(val_pat, text):
             n = self._normalize_unit(float(value), unit)
             if n and n not in seen:
@@ -751,16 +765,6 @@ class MaterialMatcherV4:
                 results.append({'type': n[0], 'value': n[1], 'original': f"{unit}{value}"})
                 seen.add(n)
                 
-        # Fallback for separated leading number and unit (e.g. '4 RF 300# inch')
-        first_num = re.search(r'\b(\d+\.?\d*)\b', text)
-        if first_num:
-            unit_match = re.search(r'\b(mm|cm|m|kg|g|gm|in|inch|ft|lb|oz|bar|psi|pa|mpa|v|kv|kva|kvar|hp|rpm|hz|mva|mw|nb|kw|w|ma|ka|a|ah|l|p|sq|phase)\b', text[first_num.end():])
-            if unit_match:
-                n = self._normalize_unit(float(first_num.group(1)), unit_match.group(1))
-                if n and n not in seen:
-                    results.append({'type': n[0], 'value': n[1], 'original': f"{first_num.group(1)}...{unit_match.group(1)}"})
-                    seen.add(n)
-                    
         # Thread extraction (e.g. m12, m20, m24x100)
         thread_pat = r'\b(m\d+(?:x\d+(?:\.\d+)?)?)\b'
         for thread in re.findall(thread_pat, text):
@@ -1046,7 +1050,25 @@ class MaterialMatcherV4:
                     'specs': mat.get('specs', '')
                 })
                 
-            status = 'auto_merged' if min_score >= 0.90 else 'human_review'
+            # Keep the no-review tier limited to clusters whose extracted
+            # specifications agree across every member. Missing or additional
+            # extracted values are routed for human review instead of being
+            # hidden by a high pairwise similarity score.
+            def spec_signature(material):
+                signature = []
+                for spec in material.get('_specs_extracted', []):
+                    value = spec.get('value')
+                    if isinstance(value, (tuple, list)):
+                        value = tuple(value)
+                    signature.append((spec.get('type'), value))
+                return tuple(sorted(signature, key=repr))
+
+            member_spec_signatures = [spec_signature(self.materials[idx]) for idx in members]
+            specs_consistent = all(
+                signature == member_spec_signatures[0]
+                for signature in member_spec_signatures[1:]
+            )
+            status = 'auto_merged' if min_score >= 0.90 and specs_consistent else 'human_review'
                 
             clusters.append({
                 'cluster_id': cluster_id,
