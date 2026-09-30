@@ -18,8 +18,8 @@ export default function AppMasterCatalog({ materials, matchData }) {
       c.members.some(m => String(m.material_id) === String(matId) || String(m.code) === String(code))
     );
     
-    const approved = matClusters.filter(c => c.status === 'approved').length;
-    const status = approved > 0 ? 'Standardized' : matClusters.length > 0 ? 'Pending Review' : 'Uploaded';
+    const standardized = matClusters.some(c => c.status === 'approved' || c.status === 'auto_merged');
+    const status = standardized ? 'Standardized' : matClusters.length > 0 ? 'Pending Review' : 'Uploaded';
     
     return {
       code,

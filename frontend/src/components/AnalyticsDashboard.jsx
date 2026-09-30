@@ -144,16 +144,15 @@ export default function AnalyticsDashboard({ materials, matches }) {
               <YAxis tick={{ fontSize: 11, fill: 'var(--color-fog)' }} />
               <Tooltip contentStyle={CUSTOM_TOOLTIP_STYLE} />
               <Bar dataKey="count" name="Matches" radius={[4,4,0,0]}>
-                {confBins.map((b, i) => (
-                  <Cell
-                    key={i}
-                    fill={
-                      b.range === '90–100%' ? '#4ade80'
-                      : b.range.startsWith('75') || b.range.startsWith('85') ? '#facc15'
-                      : 'var(--color-slate)'
-                    }
-                  />
-                ))}
+                {confBins.map((b, i) => {
+                  const confidenceColors = ['#94A3B8', '#60A5FA', '#F59E0B', '#A78BFA', '#34D399'];
+                  return (
+                    <Cell
+                      key={i}
+                      fill={confidenceColors[i % confidenceColors.length]}
+                    />
+                  );
+                })}
               </Bar>
             </BarChart>
           </ResponsiveContainer>

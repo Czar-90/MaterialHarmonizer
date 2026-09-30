@@ -29,7 +29,7 @@ function StandingByChart({ height = 200, message = 'Upload a CSV to see live dat
 }
 
 /* ── Stat cards row ─── */
-function StatCards({ totalMaterials, totalMatches, autoMerge, humanReview, approved, potentialSavings }) {
+function StatCards({ totalMaterials, totalMatches, autoMerge, humanReview, approved, potentialSavings, standardizedCount }) {
   return (
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 16, marginBottom: 24 }}>
       <div className="stat-card">
@@ -89,7 +89,7 @@ function StatCards({ totalMaterials, totalMatches, autoMerge, humanReview, appro
           <Database size={14} color="#8B5CF6" /> Standardized Codes
         </div>
         <div className="stat-card-value" style={{ color: '#8B5CF6' }}>
-          {approved > 0 ? approved.toLocaleString('en-IN') : '—'}
+          {standardizedCount > 0 ? standardizedCount.toLocaleString('en-IN') : '—'}
         </div>
         <div className="stat-card-sub">NMC codes generated</div>
       </div>
@@ -108,6 +108,7 @@ export default function AppDashboard({ materials, matchData }) {
   const autoMerge         = clusters.filter(c => c.status === 'auto_merged').length;
   const humanReview       = clusters.filter(c => c.status === 'human_review').length;
   const approved          = clusters.filter(c => c.status === 'approved').length;
+  const standardizedCount = clusters.filter(c => Boolean(c.recommended_nmc)).length;
   const potentialSavings  = autoMerge * 15000 + humanReview * 5000;
 
   // CPSE breakdown
@@ -170,6 +171,7 @@ export default function AppDashboard({ materials, matchData }) {
         humanReview={humanReview}
         approved={approved}
         potentialSavings={potentialSavings}
+        standardizedCount={standardizedCount}
       />
 
       {/* ── Row 1: Activity Chart + System Health ── */}
@@ -250,13 +252,10 @@ export default function AppDashboard({ materials, matchData }) {
                 <YAxis tick={{ fontSize: 11, fill: 'var(--text-tertiary)' }} />
                 <Tooltip contentStyle={TT} />
                 <Bar dataKey="count" name="Matches" radius={[4, 4, 0, 0]}>
-                  {confBins.map((b, i) => (
-                    <Cell key={i} fill={
-                      b.range === '90–100%' ? '#10B981'
-                      : b.range.startsWith('85') || b.range.startsWith('75') ? '#F59E0B'
-                      : '#94A3B8'
-                    } />
-                  ))}
+                  {confBins.map((b, i) => {
+                    const confidenceColors = ['#94A3B8', '#60A5FA', '#F59E0B', '#A78BFA', '#34D399'];
+                    return <Cell key={i} fill={confidenceColors[i % confidenceColors.length]} />;
+                  })}
                 </Bar>
               </BarChart>
             </ResponsiveContainer>

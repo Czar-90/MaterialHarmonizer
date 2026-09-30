@@ -91,11 +91,10 @@ export default function UploadForm({ onSuccess }) {
             toast.success(`Found ${status.matchCount} potential matches`);
             setPhase('done');
 
-            axios.get(`${API_URL}/api/materials`).then(r => {
-              onSuccess(r.data.materials, status.matches);
-            }).catch(() => {
-              onSuccess([], status.matches);
-            });
+            // The full uploaded set is already in memory here. Fetching the
+            // catalog endpoint would silently truncate it to that endpoint's
+            // default page size.
+            onSuccess(materials, status.matches);
           } else if (status.status === 'failed') {
             clearInterval(pollRef.current);
             pollRef.current = null;
@@ -117,44 +116,12 @@ export default function UploadForm({ onSuccess }) {
       }, POLL_INTERVAL_MS);
 
     } catch (err) {
-      // If async submission fails, fall back to sync mode
-      console.warn('[Matching] Async failed, trying sync:', err.message);
-      fallbackSyncMatching(materials);
-    }
-  };
-
-  // ── Sync fallback (for when FastAPI service isn't running) ──
-  const fallbackSyncMatching = async (materials) => {
-    setStage('Running in sync mode (slower)…');
-    setDetail('FastAPI service not available — using legacy bridge');
-    setProgress(10);
-
-    try {
-      const { data } = await axios.post(
-        `${API_URL}/api/match-materials`,
-        { materials },
-        { timeout: 600_000 }
-      );
-
       if (cancelRef.current) return;
-
-      toast.success(`Found ${data.matchCount} potential matches`);
-      setPhase('done');
-      setProgress(100);
-
-      axios.get(`${API_URL}/api/materials`).then(r => {
-        onSuccess(r.data.materials, data.matches);
-      }).catch(() => {
-        onSuccess([], data.matches);
-      });
-    } catch (err) {
-      if (cancelRef.current) return;
-      const isTimeout = err.code === 'ECONNABORTED' || err.message?.includes('timeout');
-      toast.error(
-        isTimeout
-          ? 'Matching timed out. Try starting the FastAPI service for faster processing.'
-          : 'Matching failed: ' + (err.response?.data?.error || err.message)
-      );
+      console.error('[Matching] Async submission failed:', err.message);
+      const message = err.response?.data?.error || err.message;
+      setStage('Matching service unavailable');
+      setDetail('Start the Python matching service and retry.');
+      toast.error(`Matching service unavailable: ${message}`);
       setPhase('error');
     }
   };
@@ -211,12 +178,12 @@ export default function UploadForm({ onSuccess }) {
           <Database className="w-6 h-6 text-copper" />
         </div>
         <h2
-          className="text-paper-white font-medium"
+          className="text-black font-medium"
           style={{ fontSize: 32, letterSpacing: '-0.01em' }}
         >
           Upload Material Data
         </h2>
-        <p className="text-fog mt-2" style={{ fontSize: 15 }}>
+        <p className="text-black mt-2" style={{ fontSize: 15 }}>
           Upload a CSV with material codes from multiple CPSEs to start harmonization
         </p>
       </div>
@@ -270,10 +237,10 @@ export default function UploadForm({ onSuccess }) {
               <Upload className="w-5 h-5 text-fog" />
             </div>
             <div>
-              <p className="text-bone font-medium" style={{ fontSize: 16 }}>
+              <p className="text-black font-medium" style={{ fontSize: 16 }}>
                 Drag & drop your CSV here
               </p>
-              <p className="text-ash mt-1" style={{ fontSize: 13 }}>or click to browse files</p>
+              <p className="text-black mt-1" style={{ fontSize: 13 }}>or click to browse files</p>
             </div>
             <input
               id="file-input"
@@ -300,7 +267,7 @@ export default function UploadForm({ onSuccess }) {
         className="mt-4 p-4 rounded-lg"
         style={{ background: 'var(--surface-floating)', border: '1px solid var(--color-slate)' }}
       >
-        <p className="text-mist font-medium mb-1" style={{ fontSize: 13 }}>Expected CSV columns:</p>
+        <p className="text-black font-medium mb-1" style={{ fontSize: 13 }}>Expected CSV columns:</p>
         <code className="text-copper" style={{ fontSize: 12, fontFamily: 'monospace' }}>
           Material_Code, Description, CPSE, Specifications, UOM, Qty, Supplier
         </code>
